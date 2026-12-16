@@ -1,3 +1,4 @@
+from collections import Counter
 import unittest
 
 from PIL import Image
@@ -27,14 +28,38 @@ class StudioReferenceTest(unittest.TestCase):
             '3d24c3cb280a4b26948dc804e7470418', '3e378c65500646858285b425c99e2397',
             'a166772285ac4d5a83ade8df37fc094d', '0ca460e517024b50b6032545a534377a',
         }
-        for gender, count in (('m', 12), ('f', 19)):
+        for gender in ('m', 'f'):
             eligible = {row['id'] for row in references.reference_catalog() if row['gender'] == gender} - excluded
-            first = [references.choose_studio_reference(gender, 'person-a') for _ in range(count)]
-            second = references.choose_studio_reference(gender, 'person-a')
-            self.assertEqual({row['id'] for row in first}, eligible)
-            self.assertIn(second['id'], eligible)
-            self.assertTrue(all(row['gender'] == gender for row in first))
-            self.assertNotEqual(first[-1]['id'], second['id'])
+            draws = [references.choose_studio_reference(gender, 'person-a') for _ in range(80)]
+            for i in range(0, len(draws), 20):
+                self.assertEqual(Counter(r['group'] for r in draws[i:i+20]), dict(front=16, angle=3, walk=1))
+            self.assertFalse(any(a['group'] == b['group'] == 'walk' for a, b in zip(draws, draws[1:])))
+            self.assertEqual({row['id'] for row in draws}, eligible)
+            self.assertEqual(len({r['pose_note'] for r in draws}), len({r['pose'] for r in draws}))
+            for group in ('front', 'angle', 'walk'):
+                ids = [r['id'] for r in draws if r['group'] == group]
+                count = len(set(ids))
+                self.assertEqual(len(set(ids[:count])), count)
+                if count > 1:
+                    self.assertNotEqual(ids[count-1], ids[count])
+
+    def test_front_poses_have_distinct_directions_for_each_stance(self):
+        for gender in ('m', 'f'):
+            draws = [references.choose_studio_reference(gender, 'a', '자연스럽게 서 있기') for _ in range(40)]
+            instructions = {r['pose']: r['pose_note'] for r in draws}
+            self.assertGreaterEqual(len(instructions), 8)
+            self.assertEqual(len(set(instructions.values())), len(instructions))
+            for label, note in instructions.items():
+                self.assertIn(references._STANCE[label], note)
+                self.assertIn('camera', note)
+        self.assertIn('both hands', instructions['hands in pockets'])
+
+    def test_manual_choices_do_not_consume_automatic_slots(self):
+        for pose, group in [('자연스럽게 서 있기', 'front'), ('한 걸음 걷기', 'walk'), ('편안하게 기대기', 'angle')]:
+            row = references.choose_studio_reference('m', 'person-a', pose)
+            self.assertEqual(row['group'], group)
+            self.assertTrue(row['pose_note'])
+        self.assertEqual(references._DECKS[('person-a', 'm')][0], [])
 
     def test_unknown_gender_keeps_existing_fallback(self):
         self.assertIsNone(references.choose_studio_reference('u', 'person-a'))
@@ -42,8 +67,8 @@ class StudioReferenceTest(unittest.TestCase):
     def test_accounts_have_independent_bounded_decks(self):
         first = references.choose_studio_reference('m', 'person-a')
         references.choose_studio_reference('m', 'person-b')
-        self.assertEqual(len(references._DECKS[('person-a', 'm')][0]), 11)
-        self.assertEqual(references._DECKS[('person-a', 'm')][1], first['id'])
+        self.assertEqual(len(references._DECKS[('person-a', 'm')][0]), 19)
+        self.assertEqual(references._DECKS[('person-a', 'm')][1][first['group']][1], first['pose'])
         for index in range(260):
             references.choose_studio_reference('m', str(index))
         self.assertEqual(len(references._DECKS), 256)

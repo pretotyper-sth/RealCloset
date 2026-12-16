@@ -41,6 +41,7 @@ from pydantic import BaseModel
 from supabase import Client, create_client
 
 from . import flux_looks
+from .look_branding import stamp_look
 from .look_references import REFERENCE_REV, choose_studio_reference
 
 load_dotenv()
@@ -4801,6 +4802,8 @@ def _personal_look_body_note(height: str | None, weight: str | None) -> str:
         "Show the resulting volume through the supplied clothes: realistic waistline, sleeve fullness and trouser drape; "
         "do not conceal the body adjustment by making all clothes oversized or slimming the wearer. "
         "Keep natural proportions appropriate to the recorded height, including ordinary leg-to-torso proportions. "
+        "For shorter stature, keep a compact silhouette with a natural knee position and the same face scale. "
+        "Retain the actual garment cut and seam placement across sizes. Show fit through fabric tension and folds. "
         "Use the same framing scale regardless of height; represent stature through anatomy, not zoom or crop. "
         "Do not copy the reference model's thin waist or long legs, exaggerate body size, "
         "invent muscular definition or change the user's facial identity. "
@@ -4847,8 +4850,10 @@ def _model_look_prompt_with_reference(
            "A front-facing face does not require a stiff, symmetric body; keep the head, neck and shoulders anatomically connected. "
            if personal else
            f"Follow {anatomy_reference}'s relaxed pose, expression, gaze and camera angle; do not reset every outfit to a straight-on neutral standing pose. ") +
-        "Replace the reference background with a simple seamless warm greige studio backdrop "
-        "and matching matte floor in the #D8D2C9 color family, smooth and visually quiet. "
+        ("Use a light neutral grey seamless studio backdrop and matte floor in the #E3E3E1 color family. "
+         if personal else
+         "Replace the reference background with a simple seamless warm greige studio backdrop "
+         "and matching matte floor in the #D8D2C9 color family, smooth and visually quiet. ") +
         "Use broad even diffuse frontal lighting, with no directional sunlight, window patterns, "
         "light beams, mottled plaster texture or cast shadows on the wall or clothes. "
         "Keep only a faint soft contact shadow directly under the shoes and no visible wall-floor seam. "
@@ -5321,7 +5326,7 @@ def _model_look_board(items: list[dict[str, Any]]) -> bytes:
     return buf.getvalue()
 
 
-def _garment_edit_images(items: list[dict[str, Any]], start_at: int = 2) -> list[io.BytesIO]:
+def _garment_edit_images(items: list[dict[str, Any]], start_at: int = 2, *, limit: int = 6) -> list[io.BytesIO]:
     """옷장 실물 컷을 별도 입력으로 넘긴다. 한 장 격자로 붙이면 출력에 칸이 남는다.
 
     순서는 Image 2+=의류 역할이 드러나게 상의→하의→아우터→신발→소품.
@@ -5335,7 +5340,8 @@ def _garment_edit_images(items: list[dict[str, Any]], start_at: int = 2) -> list
             pair[0],
         ),
     )
-    picked = [(n, item) for n, (_, item) in enumerate(ranked[:6], start=start_at) if item.get("storage_path")]
+    available = [item for _, item in ranked if item.get("storage_path")]
+    picked = list(enumerate(available[:limit], start=start_at))
 
     def fetch(n: int, item: dict[str, Any]) -> io.BytesIO | None:
         try:
@@ -5357,10 +5363,46 @@ def _garment_edit_images(items: list[dict[str, Any]], start_at: int = 2) -> list
     return [f for f in got if f is not None]
 
 
-def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False) -> bytes:
+def _balance_studio_grey(img: Image.Image) -> Image.Image:
+    """양쪽 스튜디오와 연결된 밝은 배경만 맞춘다. 옷 내부와 접지 그림자는 보존한다."""
+    w, h = img.size
+    edge = max(1, w // 16)
+    sides = Image.new("RGB", (2, 32))
+    for i, x in enumerate((0, w - edge)):
+        sides.paste(img.crop((x, 0, x + edge, h)).resize((1, 32), Image.Resampling.BOX), (i, 0))
+    if any(min(rgb) < 175 or max(rgb) - min(rgb) > 24 for _, rgb in sides.getcolors()):
+        return img
+    r, g, b = ImageChops.difference(img, sides.resize(img.size, Image.Resampling.BILINEAR)).split()
+    delta = ImageChops.lighter(ImageChops.lighter(r, g), b)
+    # Flood only from the corners at reduced resolution, then protect edges at full resolution.
+    red, green, blue = img.split()
+    chroma = ImageChops.subtract(ImageChops.lighter(red, ImageChops.lighter(green, blue)),
+                                 ImageChops.darker(red, ImageChops.darker(green, blue)))
+    # Include broad neutral wall shadows without desaturating skin or colored garments.
+    distance = ImageChops.lighter(delta, chroma.point(lambda v: min(255, 2 * v)))
+    small = distance.copy()
+    small.thumbnail((200, 250), Image.Resampling.BOX)
+    mask = small.point(lambda d: 255 if d < 45 else 0)
+    for corner in ((0, 0), (mask.width - 1, mask.height - 1)):
+        if mask.getpixel(corner) == 255:
+            ImageDraw.floodfill(mask, corner, 128)
+    connected = mask.point(lambda v: 255 if v == 128 else 0).resize(img.size, Image.Resampling.BILINEAR)
+    strength = distance.point(lambda d: max(0, min(227, (45 - d) * 12)))
+    # Preserve contact at the soles, then fade back to the studio floor at the lower edge.
+    floor = Image.new("L", (1, h), 255)
+    for y in range(round(h * .85), h):
+        floor.putpixel((0, y), min(255, round(103 + 3400 * abs(y / h - .91))))
+    strength = ImageChops.multiply(strength, floor.resize(img.size))
+    grey = Image.new("RGB", (1, 4))
+    grey.putdata([(235, 234, 232), (229, 228, 226), (220, 219, 217), (225, 224, 222)])
+    return Image.composite(grey.resize(img.size, Image.Resampling.BICUBIC), img,
+                           ImageChops.multiply(connected, strength))
+
+
+def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False, match_grey: bool = False) -> bytes:
     img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
     # Off-white FLUX backgrounds can have a broad side shadow. Keep the camera axis fixed.
-    if off_white:
+    if off_white or match_grey:
         w, h = img.size
         bounds = img.convert("L").point(lambda v: 255 if v < 135 else 0).getbbox()
         box = bounds
@@ -5374,10 +5416,15 @@ def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False) -> bytes:
         return png_bytes
     x0, y0, x1, y1 = box
     w, h = img.size
-    scale = min(1.0, h * 0.80 / max(1, y1 - y0), w * 0.86 / max(1, x1 - x0))
-    if scale >= 0.999 and y0 >= h * 0.09 and y1 <= h * 0.92:
+    if match_grey and (y1 - y0 < 0.65 * h or x1 - x0 > 0.9 * w):
+        return png_bytes
+    scale = min(1.08 if match_grey else 1.0, h * 0.80 / max(1, y1 - y0), w * 0.86 / max(1, x1 - x0))
+    if not match_grey and scale >= 0.999 and y0 >= h * 0.09 and y1 <= h * 0.92:
         return png_bytes
     feather = max(0, min(24, int(min(x0, y0, w - x1, h - y1) * scale / 2)))
+    if match_grey:
+        # Avoid mirroring shoe shadows into the bottom padding.
+        feather = 0
     scaled = img.resize(
         (max(1, round(w * scale)), max(1, round(h * scale))), Image.Resampling.LANCZOS,
     )
@@ -5389,6 +5436,8 @@ def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False) -> bytes:
         canvas, max(0, left), max(0, top),
         min(w, left + scaled.width), min(h, top + scaled.height), feather=feather,
     )
+    if match_grey:
+        canvas = _balance_studio_grey(canvas)
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")
     return buf.getvalue()
@@ -5422,6 +5471,7 @@ def generate_model_look_image(
     personal: bool = False,
     height: str | None = None,
     weight: str | None = None,
+    pose: str = "",
 ) -> str | None:
     """성별별 스냅 레퍼런스에 옷장 실물을 입힌 전신 컷.
 
@@ -5454,6 +5504,8 @@ def generate_model_look_image(
     quality = OPENAI_IMAGE_QUALITY_LOOK
     hem_seed = look_cache_key(item_ids)
     composition_tag = hashlib.sha256(composition_reference_png or reference_png or b'').hexdigest()[:12]
+    if pose:
+        composition_tag += "-" + hashlib.sha256(pose.encode()).hexdigest()[:8]
     if use_cast:
         key = f"cast-grey-v2-{flux_looks.MODEL}-{hem_seed}-{cast_gender}-{composition_tag}-{REFERENCE_REV}"
     elif personal:
@@ -5488,9 +5540,10 @@ def generate_model_look_image(
             cast_gender = flux_looks.random_gender()
         composition = composition_reference_png
         if composition is None and not (reference_png and not personal):
-            studio_reference = choose_studio_reference(cast_gender, user_id)
+            studio_reference = choose_studio_reference(cast_gender, user_id, pose)
             if studio_reference:
                 composition = _image_bytes_to_png(studio_reference["path"].read_bytes())
+        pose_note = studio_reference["pose_note"] if studio_reference else ""
         if use_cast:
             if not composition:
                 return None
@@ -5500,14 +5553,16 @@ def generate_model_look_image(
             if AI_TEST_MODE:
                 out = _image_bytes_to_png(identity)
             else:
-                garments = _garment_edit_images(items, start_at=3)
-                if not garments and any(item.get("storage_path") for item in items):
+                # FLUX accepts ten inputs, including the cast and pose. Never silently drop a product.
+                expected = sum(bool(item.get("storage_path")) for item in items)
+                garments = _garment_edit_images(items, start_at=3, limit=8)
+                if len(garments) < expected:
                     return None
                 mark("dress")
                 result = call_ai(
                     user_id, "model_look", flux_looks.generate,
                     [identity, composition, *(f.getvalue() for f in garments)],
-                    flux_looks.prompt(cast_gender, _model_look_outfit_rules(items), model_path.stem),
+                    flux_looks.prompt(cast_gender, _model_look_outfit_rules(items), model_path.stem, pose_note),
                     provider="bfl", metadata={
                         "model": flux_looks.MODEL, "size": quality, "cast": model_path.stem,
                         "reference_id": studio_reference["id"] if studio_reference else None,
@@ -5526,6 +5581,8 @@ def generate_model_look_image(
                 mood=mood, occasion=occasion, styles=styles, user_request=user_request,
                 personal=personal, height=height, weight=weight,
             )
+            if pose_note:
+                prompt += "\nPose direction takes priority over the example pose. " + pose_note
             look_model = OPENAI_IMAGE_MODEL_LOOK
             if AI_TEST_MODE:
                 print("[model-look] TEST MODE — 기준 인물만, AI 미호출 ($0)", flush=True)
@@ -5534,7 +5591,10 @@ def generate_model_look_image(
                 images = [_png_named(identity, "01-profile.png" if personal else "01-default-reference.png")]
                 if personal and composition:
                     images.append(_png_named(composition, "02-default-look-reference.png"))
-                images.extend(_garment_edit_images(items, start_at=len(images) + 1))
+                garments = _garment_edit_images(items, start_at=len(images) + 1)
+                if personal and len(garments) < sum(bool(item.get("storage_path")) for item in items):
+                    return None
+                images.extend(garments)
                 mark("dress")
                 kwargs: dict[str, Any] = {
                     "model": look_model,
@@ -5563,9 +5623,13 @@ def generate_model_look_image(
         try:
             out = _remove_look_background_seams(out)
             out = _crop_look_to_card(out)
-            out = _frame_studio_look(out, off_white=True) if use_cast else _frame_studio_look(out)
+            if personal or (use_cast and model_path.stem == "m2"):
+                out = _frame_studio_look(out, match_grey=True)
+            else:
+                out = _frame_studio_look(out, off_white=True) if use_cast else _frame_studio_look(out)
         except Exception as crop_exc:  # noqa: BLE001
             print(f"[model-look] crop skip: {crop_exc}", flush=True)
+        out = stamp_look(out)
         mark("save")
         storage_path = f"{user_id}/looks/{key}.png"
         image_url = upload_bytes(storage_path, out, "image/png")

@@ -97,6 +97,7 @@ class DurableJobsTests(unittest.TestCase):
                 self.assertEqual(job['outfit']['itemIds'],['shirt','pants'])
                 self.assertEqual(calls[0][4]['height'],'175')
                 self.assertTrue(calls[0][4]['personal'])
+                self.assertEqual(calls[0][4]['pose'],'한 걸음 걷기')
                 self.assertIn('한 걸음 걷기',calls[0][4]['user_request'])
                 self.assertTrue(calls[0][1][-1].startswith('studio-'))
                 self.assertTrue(job['test_mode'])

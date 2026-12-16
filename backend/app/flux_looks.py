@@ -28,21 +28,38 @@ def choose_model(gender):
     return random.choice(CAST[gender])
 
 
-def prompt(gender, inventory, cast_id=None):
-    hair = "Preserve the jet-black layered waves, loose fringe and wisps at the nape exactly as in image 1." if cast_id == "m2" else ""
-    person = ("adult man with naturally broad, relaxed shoulders and a slim waist"
-              if gender == "m" else "adult woman")
+def prompt(gender, inventory, cast_id=None, pose_note=""):
+    identity_note = ""
+    person = "adult man" if gender == "m" else "adult woman"
+    if gender == "m":
+        identity_note = (
+            "Keep the natural build of image 1: original head size, shoulder width, "
+            "waistline and leg-to-torso ratio. Aim for 7 to 7.5 head heights. "
+            "Keep the camera level at mid-torso, with no leg elongation or waist slimming. "
+        )
+        if cast_id == "m2":
+            identity_note += (
+                "Preserve the jet-black loose waves and hair at the nape. Keep the solid, balanced "
+                "build of image 1, with relaxed broad shoulders, a straight substantial torso, "
+                "natural hips and full thighs. Take trouser rise and leg width from the product."
+            )
     return f"""One full-length editorial photograph of the same {person} as image 1.
-Image 1 alone defines the face, hairstyle, proportions and skin texture. Preserve the precise identity. {hair}
-Image 2 is only a loose guide to the pose. Keep the relaxed weight shift but vary hand placement,
-foot angle and gaze. Ignore its face, styling, text, bags and backdrop.
+Image 1 alone defines the face, hairstyle, proportions and skin texture. Preserve the precise identity. {identity_note}
+Use image 2 for posture only. Follow its arm bends, hands and weight distribution, ignoring
+its face, styling, text, bags and backdrop. Do not repeat the pose of image 1.
+The following pose direction takes priority: {pose_note or "Follow the stance of image 2."}
 Keep hands apart on opposite sides of the body, even if either reference shows otherwise.
 No clasped or overlapping hands, folded arms, cuff adjustments or reaching across the torso.
-Replace the entire wardrobe with the products from image 3 onward. Preserve their colors,
-fit, fabric and product logos. No captions or background lettering.
+Images 3 onward are the only clothing and footwear references. Ignore ALL clothes and shoes
+on the people in images 1 and 2. Match each product photograph exactly, including the collar,
+placket, pocket shape, buttons, weave, color, garment length, trouser rise, leg width and hem.
+Show both shoes clearly under natural hems. Copy the toe shape, upper construction, straps,
+stitching, tread and sole thickness from the footwear photo. Keep the same heel height and
+profile. No invented hardware, laces, platform soles or layers. Keep the studio totally blank,
+without text, numbers, measurement marks, borders or graphics.
 Match image 1’s smooth light neutral grey seamless studio and matte floor, broad soft frontal diffusion,
 faint contact at the soles only, subtle fine grain on skin and fabrics. Center the full figure
-with 11 percent open space above the hair and 9 percent below the shoes.
+with about a head of space above the hair and slightly less below the shoes.
 {inventory}"""
 
 

@@ -11,7 +11,7 @@ CAST_DIGESTS = {
     "f1": "5ca0ff5d91e22626360094d97bb3aaceda2bf8fdbf5beddba025df4c9a118a8f",
     "f2": "dd29268a5dd43b05d84e097c6cb9b45492634f3c1257ad82d5f3662cd438fc2f",
     "m1": "cd039093124ff30c1f6495411bfac3cdef63ec2f25c030c8dc02e0c628a7a144",
-    "m2": "93d1559f4ff3c98f3eef8be50a237165b8ef6f63246a827bf4c1f34ce562df84"
+    "m2": "71e870757b062864937c91839811d272ba7a8506a69df6d12d3489b5f6fe15f2"
 }
 
 
@@ -72,3 +72,18 @@ def test_moderation_no_retry(api):
     with pytest.raises(RuntimeError):
         flux.generate([b'a', b'b'], 'test')
     post.assert_called_once()
+
+
+def test_clothing_and_pose_are_separate_from_cast():
+    prompt = flux.prompt('m', 'shirt, boots', 'm2', 'Look at the camera.')
+    assert 'Look at the camera.' in prompt
+    assert 'Do not repeat the pose of image 1' in prompt
+    assert 'buttons, weave, color' in prompt
+    assert 'contrast and extent of its wash' not in prompt
+    assert 'No extra bleaching' not in prompt
+    assert 'sole thickness from the footwear photo' in prompt
+    assert 'no leg elongation' in prompt and 'full thighs' in prompt
+    assert 'only clothing and footwear references' in prompt
+    assert '11 percent' not in prompt
+    assert 'full thighs' not in flux.prompt('m', 'items', 'm1')
+    assert 'no leg elongation' not in flux.prompt('f', 'items', 'f1')

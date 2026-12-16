@@ -234,7 +234,7 @@ def install(app, main):
             rows = [{'id':'base-top','name':'무지 아이보리 반팔 티셔츠','category':'top','color':'ivory'}, {'id':'base-bottom','name':'라이트 그레이 스트레이트 팬츠','category':'bottom','color':'light gray'}, {'id':'base-shoes','name':'무지 흰색 스니커즈','category':'shoes','color':'white'}]
         character_path = Path(__file__).resolve().parents[2] / 'frontend/public/studio-assets/characters' / f'default-{main._look_gender_key(body["gender"])}.png'
         composition = None
-        if character_path.is_file():
+        if body.get("personal") and character_path.is_file():
             with Image.open(character_path) as im:
                 im.thumbnail((768, 960))
                 buf = io.BytesIO()
@@ -243,7 +243,7 @@ def install(app, main):
         reference = main._face_image_bytes(body['face']) if body.get('personal') and body['face'] else composition
         def stage(key):
             store.update(job['id'], {'stage':key})
-        url = main.generate_model_look_image(job['owner'], [r['id'] for r in rows]+['studio-'+job['id']], rows, body['gender'], reference_png=reference, composition_reference_png=composition, stage=stage, personal=bool(body.get('personal')), styles=body.get('styles') or [], height=body['height'], weight=body['weight'], user_request=f"직접 선택한 아이템을 모두 착용. 포즈: {body['pose']}. 새로운 스타일링으로 연출. 퍼스널 컬러 {body.get('personal_color','') if body.get('personal') else ''}는 피부와 메이크업의 자연스러운 톤에만 참고하고 상품의 원래 색은 유지.")
+        url = main.generate_model_look_image(job['owner'], [r['id'] for r in rows]+['studio-'+job['id']], rows, body['gender'], reference_png=reference, composition_reference_png=composition, stage=stage, personal=bool(body.get('personal')), styles=body.get('styles') or [], height=body['height'], weight=body['weight'], pose=body['pose'], user_request=f"직접 선택한 아이템을 모두 착용. 포즈: {body['pose']}. 새로운 스타일링으로 연출. 퍼스널 컬러 {body.get('personal_color','') if body.get('personal') else ''}는 피부와 메이크업의 자연스러운 톤에만 참고하고 상품의 원래 색은 유지.")
         if not url:
             raise HTTPException(502, '착장을 만들지 못했어요. 다시 시도해 주세요.')
         store.update(job['id'], {'gender':body['gender'],'character':bool(body.get('character')),'personal':bool(body.get('personal')),'test_mode':main.AI_TEST_MODE,'processed':1,'outfit':{'id':'studio-'+job['id'],'label':'내가 찾은 코디','itemIds':[r['id'] for r in rows],'lookImg':url},'items':[main.live_item_payload(r) for r in rows]}, 'done')

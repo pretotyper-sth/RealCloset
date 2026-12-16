@@ -6,7 +6,7 @@ import unittest
 from collections import deque
 from pathlib import Path
 
-from PIL import Image, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 
 MAIN_PATH = Path(__file__).parents[1].joinpath("app/main.py")
@@ -32,6 +32,7 @@ FNS = (
     '_fit_look_to_card',
     '_pad_look_edges',
     '_crop_look_to_card',
+    '_balance_studio_grey',
     '_frame_studio_look',
     '_bottom_hem_note',
 )
@@ -51,7 +52,7 @@ def load():
         or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in CONSTS)
         or (isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") in CONSTS)
     ]
-    ns = {"Image": Image, "ImageFilter": ImageFilter, "io": io, "deque": deque, "Any": object}
+    ns = {"Image": Image, "ImageChops": ImageChops, "ImageDraw": ImageDraw, "ImageFilter": ImageFilter, "io": io, "deque": deque, "Any": object}
     exec(compile(ast.Module(body=body, type_ignores=[]), "<model-look>", "exec"), ns)
     return ns
 
@@ -224,10 +225,10 @@ class ModelLookPromptTest(unittest.TestCase):
         self.assertIn("블랙 벨트", prompt)
         self.assertIn("Wear only these listed items", prompt)
 
-    def test_approved_greige_background_applies_to_normal_and_personal_looks(self):
+    def test_personal_looks_use_neutral_grey_and_keep_diffuse_lighting(self):
         for personal in (False, True):
             prompt = self.ns['_model_look_prompt_with_reference']("남성", [], personal=personal)
-            self.assertIn("#D8D2C9", prompt)
+            self.assertIn("#E3E3E1" if personal else "#D8D2C9", prompt)
             self.assertIn("broad even diffuse frontal lighting", prompt)
             self.assertIn("no directional sunlight", prompt)
             self.assertIn("cast shadows on the wall or clothes", prompt)
@@ -236,6 +237,28 @@ class ModelLookPromptTest(unittest.TestCase):
             self.assertIn("Do not copy the reference studio background", prompt)
             self.assertNotIn("cool pale-gray seamless studio backdrop", prompt)
             self.assertIn("78 to 80%", prompt)
+
+    def test_personal_framing_and_backdrop(self):
+        for top, bottom in [(4, 194), (24, 176)]:
+            source = studio_look(160, 200, (54, top, 106, bottom))
+            result = self.ns['_frame_studio_look'](source, match_grey=True)
+            img = Image.open(io.BytesIO(result)).convert('RGB')
+            box = img.convert('L').point(lambda v: 255 if v < 135 else 0).getbbox()
+            self.assertAlmostEqual(box[1], 22, delta=1)
+            self.assertAlmostEqual(box[3], 182, delta=1)
+            self.assertEqual(img.getpixel((80, 100)), (28, 42, 72))
+        empty = studio_look(160, 200, None)
+        self.assertEqual(self.ns['_frame_studio_look'](empty, match_grey=True), empty)
+
+    def test_grey_balance_preserves_enclosed_light_fabric_and_shadow(self):
+        img = Image.new('RGB', (160, 200), (210, 210, 208))
+        img.paste((25, 25, 25), (50, 20, 110, 180))
+        img.paste((211, 211, 210), (60, 30, 100, 120))
+        img.paste((160, 160, 160), (48, 180, 120, 184))
+        out = self.ns['_balance_studio_grey'](img)
+        for point in [(80, 100), (55, 80), (92, 182)]:
+            self.assertEqual(out.getpixel(point), img.getpixel(point))
+        self.assertGreater(out.getpixel((8, 30))[0], 225)
 
     def test_background_seam_is_removed_without_touching_person(self):
         image = Image.open(io.BytesIO(studio_look(80, 120, (32, 30, 48, 106)))).convert("RGB")

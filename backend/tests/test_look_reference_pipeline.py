@@ -10,6 +10,8 @@ from unittest.mock import MagicMock
 
 from backend.tests.test_model_look import MAIN_PATH, load, studio_look
 from backend.app.ai_usage import call_ai
+from backend.app.look_branding import stamp_look
+from backend.app.look_references import REFERENCE_REV
 
 
 def pipeline_namespace(cached=None):
@@ -28,11 +30,11 @@ def pipeline_namespace(cached=None):
     ns.update({
         'flux_looks': MagicMock(), 'base64': base64, 'hashlib': hashlib, 'time': time, 'Any': Any, 'Callable': Callable,
         'OPENAI_IMAGE_MODEL_LOOK': 'gpt-image-2.5-flare', 'OPENAI_IMAGE_QUALITY_LOOK': 'high',
-        'OPENAI_IMAGE_TIMEOUT': 240, 'REFERENCE_REV': 'studio-snap-v1', 'AI_TEST_MODE': False,
+        'OPENAI_IMAGE_TIMEOUT': 240, 'REFERENCE_REV': REFERENCE_REV, 'stamp_look': stamp_look, 'AI_TEST_MODE': False,
         'supabase_admin': database, 'openai_client': provider,
         'look_cache_key': lambda ids: '-'.join(ids),
         'charge_credit': MagicMock(return_value=True),
-        'choose_studio_reference': MagicMock(return_value={'id': 'pose-a', 'path': reference_path}),
+        'choose_studio_reference': MagicMock(return_value={'id': 'pose-a', 'path': reference_path, 'pose_note': 'Custom stance.'}),
         '_image_bytes_to_png': lambda raw: raw,
         '_personal_look_framing_reference': MagicMock(return_value=b'head-crop'),
         '_ensure_model_identity_png': MagicMock(side_effect=AssertionError('canonical fallback was used')),
@@ -64,8 +66,9 @@ class StudioLookPipelineTest(unittest.TestCase):
         flux.generate.return_value.png = studio_look(160, 200, (50, 20, 110, 180))
         flux.generate.return_value.usage = {'credits': 1.1}
         ns['_garment_edit_images'].return_value = [io.BytesIO(b'product')]
-        self.assertEqual(self.generate(ns), 'https://example.test/look.png')
-        ns['choose_studio_reference'].assert_called_once_with('m', 'account-a')
+        self.assertEqual(self.generate(ns, pose='한 걸음 걷기'), 'https://example.test/look.png')
+        ns['choose_studio_reference'].assert_called_once_with('m', 'account-a', '한 걸음 걷기')
+        self.assertEqual(flux.prompt.call_args.args[-1], 'Custom stance.')
         flux.choose_model.assert_called_once_with('m')
         pose = ns['choose_studio_reference'].return_value['path'].read_bytes.return_value
         self.assertEqual(flux.generate.call_args.args[0], [b'identity', pose, b'product'])
@@ -74,6 +77,20 @@ class StudioLookPipelineTest(unittest.TestCase):
         self.assertEqual(meta['provider'], 'bfl')
         self.assertEqual(meta['cost_usd'], 0.011)
         self.assertEqual(meta['reference_id'], 'pose-a')
+
+    def test_missing_shoe_photo_does_not_generate_partial_outfit(self):
+        for personal in (False, True):
+            ns = pipeline_namespace()
+            ns['_garment_edit_images'].return_value = [io.BytesIO(b'shirt')]
+            items = [{'id': slot, 'category': slot, 'storage_path': slot} for slot in ('top', 'shoes')]
+            url = ns['generate_model_look_image'](
+                'account-a', ['top', 'shoes'], items, '남성', personal=personal,
+                reference_png=b'face' if personal else None,
+            )
+            self.assertIsNone(url)
+            ns['flux_looks'].generate.assert_not_called()
+            ns['openai_client'].with_options.assert_not_called()
+            ns['upload_bytes'].assert_not_called()
 
     def test_no_key_never_charges_or_falls_back(self):
         ns = pipeline_namespace()
@@ -94,6 +111,7 @@ class StudioLookPipelineTest(unittest.TestCase):
         self.assertIn('Do not copy its head yaw, roll, pitch', request['prompt'])
         self.assertIn('same relaxed, varied fashion-snapshot quality', request['prompt'])
         self.assertIn('Image 1 is facial-identity evidence only. Image 2 is the pose and look framing.', request['prompt'])
+        self.assertIn('Custom stance.', request['prompt'])
         self.assertIn('175 cm', request['prompt'])
         self.assertIn('70 kg', request['prompt'])
         self.assertIn('average build', request['prompt'])
@@ -116,6 +134,32 @@ class StudioLookPipelineTest(unittest.TestCase):
             ns['_personal_look_framing_reference'].assert_called_once_with(b'default-character')
             keys.append(ns['supabase_admin'].table.return_value.select.return_value.eq.return_value.eq.call_args.args[1])
         self.assertNotEqual(*keys)
+
+    def test_all_final_looks_are_branded_once_after_framing(self):
+        for cast, kwargs in [
+            ('m2', {}), ('f1', {}),
+            (None, dict(personal=True, reference_png=b'face')),
+            (None, dict(personal=True, height='164', weight='60')),
+            (None, dict(reference_png=b'explicit')),
+        ]:
+            with self.subTest(cast=cast, options=kwargs):
+                ns = pipeline_namespace()
+                if cast:
+                    flux = ns['flux_looks']
+                    flux.MODEL = 'flux-3-image-klein'
+                    flux.choose_model.return_value.stem = cast
+                    flux.generate.return_value.png = studio_look(160, 200, (48, 12, 112, 192))
+                    flux.generate.return_value.usage = {'credits': 1.1}
+                    ns['_garment_edit_images'].return_value = [io.BytesIO(b'product')]
+                framed = studio_look(160, 200, (48, 22, 112, 182))
+                ns['_frame_studio_look'] = MagicMock(return_value=framed)
+                ns['stamp_look'] = MagicMock(wraps=stamp_look)
+                self.assertEqual(self.generate(ns, **kwargs), 'https://example.test/look.png')
+                ns['stamp_look'].assert_called_once_with(framed)
+                path, data, mime = ns['upload_bytes'].call_args.args
+                self.assertTrue(path.endswith('-wm1.png'))
+                self.assertEqual(mime, 'image/png')
+                self.assertEqual(data, stamp_look(framed))
 
     def test_cache_hit_does_not_rotate_reference_charge_or_generate(self):
         ns = pipeline_namespace([{'image_url': 'https://example.test/cached.png'}])
