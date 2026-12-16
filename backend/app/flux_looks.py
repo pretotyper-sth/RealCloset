@@ -1,0 +1,100 @@
+"""REALCLOSET 대표 모델 착장 전용. FLUX 운영 중 유지, 대체 시 제거."""
+import base64
+import io
+import os
+import random
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import requests
+from PIL import Image
+
+MODEL = "flux-3-image-klein"
+ROOT = Path(__file__).resolve().parents[1] / "assets" / "look-models"
+CAST = {gender: (ROOT / f"{gender}1.png", ROOT / f"{gender}2.png") for gender in ("f", "m")}
+
+
+def configured():
+    return bool(os.getenv("BFL_API_KEY", "").strip())
+
+
+def random_gender():
+    return random.choice(tuple(CAST))
+
+
+def choose_model(gender):
+    return random.choice(CAST[gender])
+
+
+def prompt(gender, inventory, cast_id=None):
+    hair = "Preserve the jet-black layered waves, loose fringe and wisps at the nape exactly as in image 1." if cast_id == "m2" else ""
+    person = ("adult man with naturally broad, relaxed shoulders and a slim waist"
+              if gender == "m" else "adult woman")
+    return f"""One full-length editorial photograph of the same {person} as image 1.
+Image 1 alone defines the face, hairstyle, proportions and skin texture. Preserve the precise identity. {hair}
+Image 2 is only a loose guide to the pose. Keep the relaxed weight shift but vary hand placement,
+foot angle and gaze. Ignore its face, styling, text, bags and backdrop.
+Keep hands apart on opposite sides of the body, even if either reference shows otherwise.
+No clasped or overlapping hands, folded arms, cuff adjustments or reaching across the torso.
+Replace the entire wardrobe with the products from image 3 onward. Preserve their colors,
+fit, fabric and product logos. No captions or background lettering.
+Match image 1’s smooth light neutral grey seamless studio and matte floor, broad soft frontal diffusion,
+faint contact at the soles only, subtle fine grain on skin and fabrics. Center the full figure
+with 11 percent open space above the hair and 9 percent below the shoes.
+{inventory}"""
+
+
+@dataclass
+class Result:
+    png: bytes
+    id: str
+    usage: dict
+
+
+def generate(images, prompt):
+    key = os.getenv("BFL_API_KEY", "").strip()
+    if not key or not 2 <= len(images) <= 10:
+        raise ValueError("Missing FLUX configuration or references")
+    headers = {"x-key": key}
+    payload = dict(images=[base64.b64encode(b).decode() for b in images],
+                   prompt=prompt, width=928, height=1152, output_format="jpeg")
+    try:
+        response = requests.post(f"https://api.bfl.ai/v1/{MODEL}", headers=headers,
+                                 json=payload, timeout=45, allow_redirects=False)
+        response.raise_for_status()
+        job = response.json()
+        poll = urlsplit(job["polling_url"])
+        if poll.scheme != "https" or not (poll.hostname or "").endswith(".bfl.ai"):
+            raise ValueError("Invalid FLUX polling address")
+        # Never repeat the paid POST, even if polling fails.
+        deadline = time.monotonic() + 100
+        while time.monotonic() < deadline:
+            time.sleep(1)
+            response = requests.get(job["polling_url"], headers=headers, timeout=15,
+                                    allow_redirects=False)
+            if response.status_code in (429, 502, 503, 504):
+                continue
+            response.raise_for_status()
+            data = response.json()
+            if data["status"] == "Ready":
+                break
+            if data["status"] not in ("Pending", "Processing", "Queued", "Generating"):
+                raise RuntimeError("FLUX generation stopped")
+        else:
+            raise TimeoutError("FLUX polling timed out")
+        sample = data["result"]["sample"]
+        if urlsplit(sample).scheme != "https":
+            raise ValueError("Invalid FLUX result address")
+        image = requests.get(sample, timeout=30, allow_redirects=False)
+        image.raise_for_status()
+        with Image.open(io.BytesIO(image.content)) as im:
+            if im.size != (928, 1152):
+                raise ValueError("Unexpected FLUX image size")
+            buf = io.BytesIO()
+            im.convert("RGB").save(buf, format="PNG")
+        return Result(buf.getvalue(), job["id"], {"credits": job.get("cost")})
+    except requests.RequestException:
+        # Avoid logging signed result addresses.
+        raise RuntimeError("FLUX request failed") from None

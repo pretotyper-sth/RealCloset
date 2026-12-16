@@ -40,6 +40,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 from pydantic import BaseModel
 from supabase import Client, create_client
 
+from . import flux_looks
 from .look_references import REFERENCE_REV, choose_studio_reference
 
 load_dotenv()
@@ -5356,9 +5357,19 @@ def _garment_edit_images(items: list[dict[str, Any]], start_at: int = 2) -> list
     return [f for f in got if f is not None]
 
 
-def _frame_studio_look(png_bytes: bytes) -> bytes:
+def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False) -> bytes:
     img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
-    box = _look_content_box(img)
+    # Off-white FLUX backgrounds can have a broad side shadow. Keep the camera axis fixed.
+    if off_white:
+        w, h = img.size
+        bounds = img.convert("L").point(lambda v: 255 if v < 135 else 0).getbbox()
+        box = bounds
+        if bounds:
+            left, top, right, bottom = bounds
+            half = max(w // 2 - left, right - w // 2)
+            box = (w // 2 - half, top, w // 2 + half, bottom)
+    else:
+        box = _look_content_box(img)
     if not box:
         return png_bytes
     x0, y0, x1, y1 = box
@@ -5438,10 +5449,14 @@ def generate_model_look_image(
             out.append(f"{key}={int((end - at) * 1000)}ms")
         return " ".join(out)
 
+    cast_gender = _look_gender_key(gender)
+    use_cast = not personal and reference_png is None
     quality = OPENAI_IMAGE_QUALITY_LOOK
     hem_seed = look_cache_key(item_ids)
     composition_tag = hashlib.sha256(composition_reference_png or reference_png or b'').hexdigest()[:12]
-    if personal:
+    if use_cast:
+        key = f"cast-grey-v2-{flux_looks.MODEL}-{hem_seed}-{cast_gender}-{composition_tag}-{REFERENCE_REV}"
+    elif personal:
         identity_tag = hashlib.sha256(reference_png or b'').hexdigest()[:12]
         key = f"model-greige-gender2-{hem_seed}-{_look_gender_key(gender)}-personal-body2-facepose1-{identity_tag}-{composition_tag}-{str(height or '').strip()}-{str(weight or '').strip()}-{OPENAI_IMAGE_MODEL_LOOK}-{quality}-{REFERENCE_REV}"
     else:
@@ -5462,65 +5477,93 @@ def generate_model_look_image(
         print(f"[timing] model-look cache=1 key={key[-24:]} duration_ms={ms}", flush=True)
         return cached[0].get("image_url")
     if not AI_TEST_MODE and (
-        not openai_client or not charge_credit(user_id, "model_look", {"cache_key": key})
+        not (flux_looks.configured() if use_cast else openai_client)
+        or not charge_credit(user_id, "model_look", {"cache_key": key})
     ):
         return None
     try:
         mark("prep")
         studio_reference = None
+        if use_cast and cast_gender == "x":
+            cast_gender = flux_looks.random_gender()
         composition = composition_reference_png
         if composition is None and not (reference_png and not personal):
-            studio_reference = choose_studio_reference(_look_gender_key(gender), user_id)
+            studio_reference = choose_studio_reference(cast_gender, user_id)
             if studio_reference:
                 composition = _image_bytes_to_png(studio_reference["path"].read_bytes())
-        composition = composition or reference_png or _ensure_model_identity_png(user_id, gender)
-        identity = reference_png or composition
-        if personal and height and weight and composition and identity == composition:
-            # Body-only personalization keeps the existing cropped default identity path.
-            identity = composition = _personal_look_framing_reference(composition)
-        prompt = _model_look_prompt_with_reference(
-            gender, items, wish, hem_seed,
-            mood=mood, occasion=occasion, styles=styles, user_request=user_request,
-            personal=personal, height=height, weight=weight,
-        )
-        look_model = OPENAI_IMAGE_MODEL_LOOK
-        if AI_TEST_MODE:
-            print("[model-look] TEST MODE — 기준 인물만, AI 미호출 ($0)", flush=True)
-            out = identity or _model_look_board(items)
-        elif identity:
-            images = [_png_named(identity, "01-profile.png" if personal else "01-default-reference.png")]
-            if personal and composition:
-                images.append(_png_named(composition, "02-default-look-reference.png"))
-            images.extend(_garment_edit_images(items, start_at=len(images) + 1))
-            mark("dress")
-            kwargs: dict[str, Any] = {
-                "model": look_model,
-                "image": images,
-                "prompt": prompt,
-                "size": "1024x1280",
-                "quality": quality,
-            }
-            if "gpt-image-2" not in look_model:
-                kwargs["input_fidelity"] = "high"
-            result = call_ai(user_id, "model_look", openai_client.with_options(timeout=OPENAI_IMAGE_TIMEOUT).images.edit, metadata={"reference_id": studio_reference["id"] if studio_reference else None, "reference_rev": REFERENCE_REV, "cache_key": key}, **kwargs)
-            out = base64.b64decode(result.data[0].b64_json)
+        if use_cast:
+            if not composition:
+                return None
+            model_path = flux_looks.choose_model(cast_gender)
+            identity = model_path.read_bytes()
+            quality = "928x1152"
+            if AI_TEST_MODE:
+                out = _image_bytes_to_png(identity)
+            else:
+                garments = _garment_edit_images(items, start_at=3)
+                if not garments and any(item.get("storage_path") for item in items):
+                    return None
+                mark("dress")
+                result = call_ai(
+                    user_id, "model_look", flux_looks.generate,
+                    [identity, composition, *(f.getvalue() for f in garments)],
+                    flux_looks.prompt(cast_gender, _model_look_outfit_rules(items), model_path.stem),
+                    provider="bfl", metadata={
+                        "model": flux_looks.MODEL, "size": quality, "cast": model_path.stem,
+                        "reference_id": studio_reference["id"] if studio_reference else None,
+                        "reference_rev": REFERENCE_REV, "cache_key": key,
+                    },
+                )
+                out = result.png
         else:
-            board = _model_look_board(items)
-            mark("dress")
-            result = call_ai(user_id, "model_look", openai_client.with_options(timeout=OPENAI_IMAGE_TIMEOUT).images.edit, metadata={"reference_id": studio_reference["id"] if studio_reference else None, "reference_rev": REFERENCE_REV, "cache_key": key},
-                model=look_model,
-                image=_png_named(board, "clothes.png"),
-                prompt=_model_look_prompt(gender) + "\n" + _model_look_outfit_rules(items)
-                + "Use natural adult proportions, 7 to 7.5 head-heights tall, without elongated fashion-model legs.",
-                size="1024x1280",
-                quality=quality,
+            composition = composition or reference_png or _ensure_model_identity_png(user_id, gender)
+            identity = reference_png or composition
+            if personal and height and weight and composition and identity == composition:
+                # Body-only personalization keeps the existing cropped default identity path.
+                identity = composition = _personal_look_framing_reference(composition)
+            prompt = _model_look_prompt_with_reference(
+                gender, items, wish, hem_seed,
+                mood=mood, occasion=occasion, styles=styles, user_request=user_request,
+                personal=personal, height=height, weight=weight,
             )
-            out = base64.b64decode(result.data[0].b64_json)
+            look_model = OPENAI_IMAGE_MODEL_LOOK
+            if AI_TEST_MODE:
+                print("[model-look] TEST MODE — 기준 인물만, AI 미호출 ($0)", flush=True)
+                out = identity or _model_look_board(items)
+            elif identity:
+                images = [_png_named(identity, "01-profile.png" if personal else "01-default-reference.png")]
+                if personal and composition:
+                    images.append(_png_named(composition, "02-default-look-reference.png"))
+                images.extend(_garment_edit_images(items, start_at=len(images) + 1))
+                mark("dress")
+                kwargs: dict[str, Any] = {
+                    "model": look_model,
+                    "image": images,
+                    "prompt": prompt,
+                    "size": "1024x1280",
+                    "quality": quality,
+                }
+                if "gpt-image-2" not in look_model:
+                    kwargs["input_fidelity"] = "high"
+                result = call_ai(user_id, "model_look", openai_client.with_options(timeout=OPENAI_IMAGE_TIMEOUT).images.edit, metadata={"reference_id": studio_reference["id"] if studio_reference else None, "reference_rev": REFERENCE_REV, "cache_key": key}, **kwargs)
+                out = base64.b64decode(result.data[0].b64_json)
+            else:
+                board = _model_look_board(items)
+                mark("dress")
+                result = call_ai(user_id, "model_look", openai_client.with_options(timeout=OPENAI_IMAGE_TIMEOUT).images.edit, metadata={"reference_id": studio_reference["id"] if studio_reference else None, "reference_rev": REFERENCE_REV, "cache_key": key},
+                    model=look_model,
+                    image=_png_named(board, "clothes.png"),
+                    prompt=_model_look_prompt(gender) + "\n" + _model_look_outfit_rules(items)
+                    + "Use natural adult proportions, 7 to 7.5 head-heights tall, without elongated fashion-model legs.",
+                    size="1024x1280",
+                    quality=quality,
+                )
+                out = base64.b64decode(result.data[0].b64_json)
         mark("finish")
         try:
             out = _remove_look_background_seams(out)
             out = _crop_look_to_card(out)
-            out = _frame_studio_look(out)
+            out = _frame_studio_look(out, off_white=True) if use_cast else _frame_studio_look(out)
         except Exception as crop_exc:  # noqa: BLE001
             print(f"[model-look] crop skip: {crop_exc}", flush=True)
         mark("save")

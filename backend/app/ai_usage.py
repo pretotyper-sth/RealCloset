@@ -207,6 +207,9 @@ def call_ai(user_id, feature, call, *args, metadata=None, provider="openai", led
                 cost_status="estimated" if cost is not None else "unknown",
                 request_id=getattr(result, "_request_id", None), response_id=getattr(result, "id", None),
                 duration_ms=round((time.monotonic() - started) * 1000))
+    if provider == "bfl" and isinstance(raw, dict) and isinstance(raw.get("credits"), (int, float)):
+        meta.update(cost_usd=round(raw["credits"] / 100, 6), cost_status="estimated",
+                    billing_basis="bfl_response_credits", price_revision="bfl-credits-usd")
     if model in PRICES:
         meta["unit_prices_usd_per_million"] = PRICES[model]
     ledger.save(row)

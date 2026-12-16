@@ -26,7 +26,7 @@ def pipeline_namespace(cached=None):
     reference_path = MagicMock()
     reference_path.read_bytes.return_value = png
     ns.update({
-        'base64': base64, 'hashlib': hashlib, 'time': time, 'Any': Any, 'Callable': Callable,
+        'flux_looks': MagicMock(), 'base64': base64, 'hashlib': hashlib, 'time': time, 'Any': Any, 'Callable': Callable,
         'OPENAI_IMAGE_MODEL_LOOK': 'gpt-image-2.5-flare', 'OPENAI_IMAGE_QUALITY_LOOK': 'high',
         'OPENAI_IMAGE_TIMEOUT': 240, 'REFERENCE_REV': 'studio-snap-v1', 'AI_TEST_MODE': False,
         'supabase_admin': database, 'openai_client': provider,
@@ -56,20 +56,31 @@ class StudioLookPipelineTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return ns['generate_model_look_image']('account-a', ['shirt-a'], [{'id': 'shirt-a', 'category': 'top', 'name': 'shirt'}], '남성', **kwargs)
 
-    def test_studio_reference_and_garment_are_sent_to_flare_high(self):
+    def test_cast_and_separate_pose_go_to_flux_only(self):
         ns = pipeline_namespace()
+        flux = ns['flux_looks']
+        flux.MODEL = 'flux-3-image-klein'
+        flux.choose_model.return_value.read_bytes.return_value = b'identity'
+        flux.generate.return_value.png = studio_look(160, 200, (50, 20, 110, 180))
+        flux.generate.return_value.usage = {'credits': 1.1}
+        ns['_garment_edit_images'].return_value = [io.BytesIO(b'product')]
         self.assertEqual(self.generate(ns), 'https://example.test/look.png')
         ns['choose_studio_reference'].assert_called_once_with('m', 'account-a')
-        request = ns['openai_client'].with_options.return_value.images.edit.call_args.kwargs
-        self.assertEqual(request['model'], 'gpt-image-2.5-flare')
-        self.assertEqual(request['quality'], 'high')
-        self.assertEqual(request['size'], '1024x1280')
-        self.assertEqual(len(request['image']), 2)
-        self.assertEqual(request['image'][0][0], '01-default-reference.png')
-        self.assertIn('78 to 80%', request['prompt'])
-        self.assertIn('Preserve logos and lettering', request['prompt'])
-        ns['_garment_edit_images'].assert_called_once_with([{'id': 'shirt-a', 'category': 'top', 'name': 'shirt'}], start_at=2)
-        self.assertEqual(ns['log_ai_usage'].call_args.args[3]['reference_id'], 'pose-a')
+        flux.choose_model.assert_called_once_with('m')
+        pose = ns['choose_studio_reference'].return_value['path'].read_bytes.return_value
+        self.assertEqual(flux.generate.call_args.args[0], [b'identity', pose, b'product'])
+        ns['openai_client'].with_options.assert_not_called()
+        meta = ns['log_ai_usage'].call_args.args[3]
+        self.assertEqual(meta['provider'], 'bfl')
+        self.assertEqual(meta['cost_usd'], 0.011)
+        self.assertEqual(meta['reference_id'], 'pose-a')
+
+    def test_no_key_never_charges_or_falls_back(self):
+        ns = pipeline_namespace()
+        ns['flux_looks'].configured.return_value = False
+        self.assertIsNone(self.generate(ns))
+        ns['openai_client'].with_options.assert_not_called()
+        ns['charge_credit'].assert_not_called()
 
     def test_personal_face_precedes_pose_and_garments(self):
         ns = pipeline_namespace()
@@ -109,6 +120,7 @@ class StudioLookPipelineTest(unittest.TestCase):
     def test_cache_hit_does_not_rotate_reference_charge_or_generate(self):
         ns = pipeline_namespace([{'image_url': 'https://example.test/cached.png'}])
         self.assertEqual(self.generate(ns), 'https://example.test/cached.png')
+        ns['flux_looks'].choose_model.assert_not_called()
         for key in ['choose_studio_reference', 'charge_credit', 'upload_bytes']:
             ns[key].assert_not_called()
         ns['openai_client'].with_options.assert_not_called()

@@ -1473,3 +1473,7 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 공통 페이지 여백을 공유한다. 사람 목록의 이미지형 로딩을 행형으로 바꾸고
 피드와 초기 부팅 스켈레톤의 열 수/여백을 화면과 맞췄다.
 근거: frontend/src/style/social.css, feed-skeleton.jsx/css, frontend/index.html.
+
+## [2026-12-16] update | 대표 모델 네 장 확정
+
+[기본 착장](model-look-realism-2026-10.md)에 회색 배경 네 장, 흑발 m2와 이미지 해시 검사를 기록했다.

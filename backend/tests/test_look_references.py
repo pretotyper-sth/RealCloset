@@ -23,11 +23,16 @@ class StudioReferenceTest(unittest.TestCase):
                 self.assertTrue(row['source_page'].startswith('https://www.musinsa.com/snap/'))
 
     def test_gender_deck_exhausts_before_repeating_and_does_not_repeat_at_boundary(self):
-        for gender in ('m', 'f'):
-            count = sum(row['gender'] == gender for row in references.reference_catalog())
+        excluded = {
+            '3d24c3cb280a4b26948dc804e7470418', '3e378c65500646858285b425c99e2397',
+            'a166772285ac4d5a83ade8df37fc094d', '0ca460e517024b50b6032545a534377a',
+        }
+        for gender, count in (('m', 12), ('f', 19)):
+            eligible = {row['id'] for row in references.reference_catalog() if row['gender'] == gender} - excluded
             first = [references.choose_studio_reference(gender, 'person-a') for _ in range(count)]
             second = references.choose_studio_reference(gender, 'person-a')
-            self.assertEqual(len({row['id'] for row in first}), count)
+            self.assertEqual({row['id'] for row in first}, eligible)
+            self.assertIn(second['id'], eligible)
             self.assertTrue(all(row['gender'] == gender for row in first))
             self.assertNotEqual(first[-1]['id'], second['id'])
 
@@ -37,7 +42,7 @@ class StudioReferenceTest(unittest.TestCase):
     def test_accounts_have_independent_bounded_decks(self):
         first = references.choose_studio_reference('m', 'person-a')
         references.choose_studio_reference('m', 'person-b')
-        self.assertEqual(len(references._DECKS[('person-a', 'm')][0]), 13)
+        self.assertEqual(len(references._DECKS[('person-a', 'm')][0]), 11)
         self.assertEqual(references._DECKS[('person-a', 'm')][1], first['id'])
         for index in range(260):
             references.choose_studio_reference('m', str(index))

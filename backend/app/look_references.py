@@ -28,7 +28,12 @@ def reference_catalog() -> tuple[dict, ...]:
 
 
 def choose_studio_reference(gender: str, user_id: str) -> dict | None:
-    pool = [row for row in reference_catalog() if row["gender"] == gender]
+    pool = [
+        row for row in reference_catalog()
+        if row["gender"] == gender
+        and "crossed arms" not in row.get("pose", "")
+        and row.get("pose") != "checking a cuff"
+    ]
     if not pool:
         return None
     key = (user_id, gender)

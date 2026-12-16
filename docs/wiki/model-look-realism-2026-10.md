@@ -37,3 +37,47 @@ Chrome 무신사 공식 AI 코디 프로필에서 37장을 확보했다(남성 1
 ## 남성 레퍼런스 오류 정정 · 2026-10-07
 
 남성 15장 전체를 이미지로 확인한 결과 be57aa6882dd4337ac5bb696e15b6d74가 여성으로 보이는 기준 인물인데 gender=m으로 들어 있었다. 이 항목을 catalog.json에서 제외해 남성 14장·여성 21장으로 정리했다. 이전에 d2373fbb2f만 제외한 뒤 다른 오분류 항목이 남아 있었다. REFERENCE_REV=studio-snap-gender-reviewed-v2로 새 생성은 수정 전 캐시를 사용하지 않는다. 프롬프트의 성별 고정과 성별별 레퍼런스 순환을 함께 유지한다. 기존 저장 이미지를 일괄 삭제하지 않는다. 남성·여성 기본 캐릭터 실제 생성과 결과 이미지 확인 완료. test_look_references의 개수/순환 기대값을 새 목록에 맞추고 해당 오분류 ID 부재를 검증한다.
+
+## 2026-12-16 대표 모델 로컬 실험
+
+로컬 비교 기준은 상위 폴더의 `REALCLOSET-models.json`에 저장했다. 여성은 `REALCLOSET-Lite-studio2.jpg`로 고정한다. 남성은 블랙 폴로·워싱 데님·로퍼를 입은 `REALCLOSET-Lite-male01.jpg` 후보이다. 운영 변경은 없다. 포즈는 `backend/app/main.py:4827,4851`처럼 사진에서 자세·시선·각도를 가져온다. 이번에는 첫 남성 참고 사진을 인물과 포즈에, 여성 기준을 배경·입자·여백에 사용했다. FLUX는 새 남성 Lite와 상품컷 3장을 입력했다. 원본은 모두 928×1152이며 남성 상단 여백이 여성보다 약 20px 좁다. 로컬 근거는 `backend/.local/comparison/black/male01-usage.json:1`, `backend/.local/comparison/black/klein-male01-usage.json:1`이다.
+
+## 2026-12-16 남성 기준 확정
+
+정수님이 남성 Lite 원본도 확정했다. 로컬 기준 파일은 상위 폴더 `REALCLOSET-models.json`의 men_default다. 어깨는 자연스럽게 조금 넓히며 4%는 생성 지시용 목표치다. FLUX에서 남성 Lite, 무신사 AI 포즈 m-8dc7bfa17d60478586e78094d69d839e, 줄무늬 셔츠·브라운 치노·회색 운동화를 차례로 참조했다. 목 뒤로 손을 올린 자세가 반영됐고 머리 위 여백은 Lite와 1px 차이였다. 얼굴과 배경 질감은 미세한 차이가 있다. 운영 미반영. 근거는 `backend/.local/comparison/black/male-pose.txt:1`, `backend/.local/comparison/black/klein-male-pose-usage.json:1`.
+
+## 2026-12-16 대표 모델 4명 · FLUX 고정
+
+기본 착장 생성은 `backend/app/flux_looks.py:14`의 flux-3-image-klein, 928×1152로 고정한다. 서버에 BFL_API_KEY가 필요하다. 기존 남녀 Lite 1번은 얼굴 참조용 원본이다. 2번은 검은 단발 여성과 검은 머리 남성으로 FLUX에서 한 장씩 생성해 전신 여백을 맞췄다. 이번 모델 시안의 응답 비용은 각 1.1크레딧이다.
+
+`backend/app/main.py:5455`에서 캐시 적중 시 기존 사진을 반환한다. 새 기본 착장마다 성별 내 두 명을 같은 확률로 선택하고 포즈는 별도 선택한다. 성별 미지정은 남녀 중 무작위다. 키 누락이나 생성 실패 시 다른 유료 생성기로 전환하지 않는다. 직접 선택한 기본 코디도 같은 경로를 사용한다. 개인화 사진과 바로보기는 기존 처리 유지. `backend/tests/test_flux_looks.py:1`, `backend/tests/test_look_reference_pipeline.py:59`에서 모의 응답으로 검증했다. 서버 미배포.
+
+남성 02 교체. 기존 01과 여성 두 명은 유지했고, 새 02는 부드러운 턱선과 가벼운 앞머리를 사용한다. 원본에 갈색 기가 남아 후속 착장은 흑발을 명시한다. 근거는 `backend/app/flux_looks.py`의 prompt와 `backend/assets/look-models/m2.png`다.
+
+남성 02 최종 로컬 기준은 무신사 AI m-216835d8969d4b64be1b23e0646b36ba와 m-8dfc7520fc2a45b1858ec5cd3fe83f5c에서 새로 만든 Lite 흑발 모델이다. 남성 01은 참조에서 제외했다. 착장은 FLUX 고정. 근거는 `backend/assets/look-models/m2.png`, `backend/.local/comparison/black/male02d.txt:1`과 `backend/.local/comparison/black/klein-man02d-usage.json:1`이다.
+
+## 2026-12-16 남성 02 포즈 재검증
+
+기존 35장 중 소매 조정과 팔짱 4장을 순환에서 제외했다. 남성 12장과 여성 19장을 사용한다. FLUX에 양손을 몸 양쪽에 따로 두도록 지시한다. 생성 결과를 자동으로 검사하지는 않는다. 남성 02 Lite 기준과 같은 상품으로 다시 만든 REALCLOSET-Klein-m02-relaxed.jpg에서 한 손은 주머니에 있고 반대 손은 허벅지 옆에 있다. 로컬 검증만 완료했다.
+
+## 2026-12-16 남성 02 교체 (male02e)
+
+기존 02 얼굴을 제외하고 남성 01의 목 아래 비율과 스트라이프 셔츠, 브라운 팬츠, 회색 운동화를 참고했다. Lite 1K 한 장을 로컬 남성 02로 교체했다. 기준 파일은 `backend/assets/look-models/m2.png`이고 선택 경로는 `backend/app/flux_looks.py:16`이다. 기존 원본은 REALCLOSET-Lite-male02d-framed.png로 보관했다.
+
+## 2026-12-16 대표 모델 착장 생성과 남성 02 비교
+
+남녀 네 명의 기본 착장 생성기는 FLUX 3 Image Klein으로 유지한다. 기준 사진, 포즈, 상품을 따로 넣고 포즈와 상품을 바꿔 비교한다. 같은 조합의 캐시는 재사용한다. 근거는 `backend/app/flux_looks.py:14`와 `backend/app/main.py:5456`이다. 네 기준 사진의 호출 경로는 모의 응답으로 확인했다.
+
+별도 유료 실험은 남성 02 한 장이다. 밝은 회색 시안에 어깨와 골반·허벅지를 약 5% 키우도록 지시하고, 목 뒤에 손을 댄 포즈와 스트라이프 셔츠, 브라운 치노, 회색 운동화를 적용했다. 포즈와 상하의가 반영됐다. 신발은 상품보다 베이지색에 가깝다. 옷과 자세가 함께 바뀌어 체형 변화율은 확인할 수 없다. 로컬 비교 자료는 `../REALCLOSET-Klein-m02-grey-fit.txt:1`과 `../REALCLOSET-FLUX-m02-fit-compare.png`다. 앱의 기준 사진과 배포 상태는 유지했다.
+
+## 2026-12-16 FLUX 4인 12상품 비교
+
+대표 사진 3장과 별도 남성 02 회색 시안에 서로 다른 상품 3개와 포즈 1개씩 적용했다. FLUX 3 Image Klein 4회 합계 4.4크레딧이다. 여성 01은 귀 옆으로 손을 들었고 여성 02는 걸었다. 남성 01은 발목을 교차했다. 남성 02는 양팔을 내렸지만 요청한 사선보다 정면에 가깝다. 회색 배경을 공통으로 지시해도 01 두 장은 기존의 따뜻한 배경을 유지했다. 실제 착장과 입력 자료는 로컬 `../REALCLOSET-FLUX-four/compare.html:1`, 요청 조건은 `backend/.local/comparison/four-01/generate.py:15`에서 확인한다. 앱의 대표 사진은 유지했다.
+
+## 2026-12-16 남녀 01 회색 배경 실험
+
+기준 사진에서 인물을 분리해 02 배경과 여백에 맞추고 FLUX 3 Image Klein으로 각각 한 장씩 생성했다. 두 장 모두 밝은 회색으로 나왔다. 여성 01은 양손 대신 한 손만 주머니에 넣었다. 남성 01은 걷는 동작과 겹쳐 입은 셔츠를 반영했다. 옷과 포즈도 바꿨으므로 배경만 분리한 대조 실험은 아니다. 앱 등록 사진은 유지했다. 로컬 결과는 `../REALCLOSET-FLUX-grey01/compare.html:1`, 입력 조건은 `backend/.local/comparison/grey-01/generate.py:14`에 있다.
+
+## 2026-12-16 최종 기본 착장 기준
+
+새 기본 착장에서 여성은 f1·f2, 남성은 m1·m2 중 한 장을 선택한다. 모두 928×1152 회색 배경 PNG이며 m2는 웨이브 흑발 시안이다. 기준은 코디가 바뀐 결과 사진이 아닌 얼굴과 체형 참조용 사진이다. `backend/app/flux_looks.py:14`에서 모델과 파일을 지정하고 `backend/tests/test_flux_looks.py:9`에서 이미지 해시를 검사한다. FLUX 3 Image Klein이 상품과 포즈를 별도로 받는다. 캐시 키는 cast-grey-v2로 분리한다. 저장된 룩북과 개인화 경로는 유지한다. 로컬 변경이며 배포하지 않았다.

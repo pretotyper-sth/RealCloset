@@ -16,7 +16,7 @@ link with `[[page-name]]` · append every operation to [log.md](log.md).
 - [feed-search-hashtags](feed-search-hashtags.md) — 별도 해시태그만 검색·본문 #태그 일반 텍스트/빈 게시 차단·계정/태그 자동완성·태그별 그리드·기기 최근 검색/해시태그 영역 간격·모바일16px 여백/제목 스타일·공개 검색 인덱스/24개 커서·이미지 파일 분리/중복 제거·무료 DB 운영 범위
 - [closet-background-studio](closet-background-studio.md) — 로컬 구매내역 자동 추출·옷장 저장/앱 종료 후 지속·재시작 복귀, 오늘 코디의 캐릭터 착장 탐색·룩북 저장·피드 편집 연결·공통 앱 레이아웃/버튼·묶음 드롭 생성/남녀 기본 캐릭터·선택 개인화·4:5 단일 배경·공통 닫기 버튼·기본 캐릭터 유지 피드백·PC 묶음 이미지 끌기·모바일 선택 드래그/스크롤 분리·만들기 재료/옷장 혼합 착장·캐릭터 공통 확대 보기·추천 화면 하단 pill 플로팅 진입·고른 코디 PC 모달/확대 뷰어 크기·배경 일치·모자 포함 플랫레이 여백
 - [item-outfit-menu](item-outfit-menu.md) — 아이템 메뉴 자연 높이·서버 실제 수량에 맞는 스켈레톤·착장 우선 생성·성별 고정·직접 코디 버튼·불가능한 선택 안내·결과 재개·룩북 저장·DEV 추천 개수 통일/프로필별 선택 캐시/다시 보지 않기 생성 안내
-- [model-look-realism-2026-10](model-look-realism-2026-10.md) — 무신사 AI 코디 35장·남녀별 순환·남성 목록 오분류 제거, GPT Image 2.5 Flare high, 전신 80%·위아래 여백, 실제 서비스 생성 확인·승인한 웜 그레이지 A 배경·고른 확산광·직접 4:5 생성
+- [model-look-realism-2026-10](model-look-realism-2026-10.md) — 대표 모델 4명 회색 PNG·웨이브 흑발 m2·해시 검증·FLUX 고정·4인 12상품 비교·01 회색 배경 실험·남성 02 셔츠와 목 뒤 손 포즈 실험·포즈 비교·무신사 AI 코디 35장 중 31장 순환·손 겹침 포즈 제외·남성 목록 오분류 제거, 기존 GPT 실험, 전신 80%·위아래 여백, 실제 서비스 생성 확인·승인한 웜 그레이지 A 배경·고른 확산광·직접 4:5 생성
 - [tryon-mask-boundaries](tryon-mask-boundaries.md) — 승인 체크포인트 보호. 9/24 명시 요청으로 tryon22·캐시 PNG 재검증·부분 투명화 거부·정면 자세 강화; 영상 cover·PNG contain 유지
 - [image-viewer-gestures](image-viewer-gestures.md) — 이미지 크게 보기는 핀치·더블탭·휠. lookImg는 4:5 스테이지에 cover
 - [look-img-flex-min](look-img-flex-min.md) — 착장 img는 절대배치. 4:5 cover, 머리 쪽(center top). 좌우를 키워 자르지 않는다
