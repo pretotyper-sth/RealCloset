@@ -4699,6 +4699,13 @@ def _garment_desc(item: dict[str, Any]) -> str:
         if val and val != "solid":
             bits.append(str(val))
     details = st.get("details") if isinstance(st.get("details"), list) else []
+    if item.get("storage_path") and worn_product.is_plain_shirt({**item, "style": st}):
+        # 착장 원본의 접힌 자국을 절개선으로 분류해도 상품컷에 없는 선은 다시 그리지 않는다.
+        details = [d for d in details if not any(
+            term in str(d).lower().replace(" ", "") for term in ("가로절개", "수평절개", "horizontalseam")
+        )]
+        bits.append("Match the plain shirt photo. Keep natural folds, pocket and buttons. "
+                    "Only reproduce seams visible in the product photo. No invented horizontal lines.")
     bits.extend(str(d) for d in details[:3] if d)
     return " ".join(bits)
 

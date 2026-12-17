@@ -1550,3 +1550,6 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 
 ## [2026-12-17] ingest | 데님 착장 Lite 고정과 기본 모델 긴바지 핏 적용
 [[model-look-realism-2026-10]]에 데님 분기, 긴바지 핏, 남성 02 두 코디 실호출 결과를 기록했다. 근거는 `backend/app/main.py:5558`, `backend/app/flux_looks.py:31`이다.
+
+## [2026-12-17] query | 무지 셔츠 가로선과 포즈 순환
+[[model-look-realism-2026-10]]에 01·04의 고정 포즈, 자동 포즈 모의 검증과 무지 셔츠 자동 분석 문구 보완을 기록했다. 근거는 `backend/app/main.py:4699`다.

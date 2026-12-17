@@ -209,6 +209,19 @@ class ModelLookPromptTest(unittest.TestCase):
         self.assertNotIn('175 cm', prompt)
         self.assertNotIn('body-build preset', prompt)
 
+    def test_plain_shirt_photo_overrides_inferred_horizontal_seam(self):
+        style = {"pattern": "solid", "details": ["체스트 포켓", "가로 절개 디테일"]}
+        item = {"name": "라이트 블루 긴팔 셔츠", "category": "top",
+                "metadata": {"style": style}, "storage_path": "shirt.png"}
+        rules = self.ns["_model_look_outfit_rules"]
+        prompt = rules([item])
+        self.assertNotIn("가로 절개", prompt)
+        self.assertIn("체스트 포켓", prompt)
+        self.assertIn("Only reproduce seams visible in the product photo", prompt)
+        self.assertIn("가로 절개", rules([{**item, "storage_path": ""}]))
+        self.assertIn("가로 절개", rules([{**item, "name": "블루 티셔츠"}]))
+        self.assertIn("가로 절개", rules([{**item, "metadata": {"style": {**style, "pattern": "stripe"}}}]))
+
     def test_outfit_inventory_excludes_reference_accessories(self):
         prompt = self.ns['_model_look_prompt_with_reference']("남성", [
             {"category": "top", "name": "블랙 티셔츠"},

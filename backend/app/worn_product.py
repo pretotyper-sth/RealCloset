@@ -38,8 +38,10 @@ def slit_dress(meta):
 
 
 def solid_shirt(meta):
-    if not should_unfold(meta):
-        return False
+    return should_unfold(meta) and is_plain_shirt(meta)
+
+
+def is_plain_shirt(meta):
     name = str(meta.get("name") or "").lower().replace(" ", "")
     style = meta.get("style")
     shirt = (meta.get("category") in ("top", "상의") and isinstance(style, dict)
