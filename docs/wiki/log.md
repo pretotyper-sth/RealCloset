@@ -1562,3 +1562,12 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 
 ## [2026-12-17] ingest | 전체 전신 착장 스냅 적용과 기능별 AI 모델
 [[ai-model-routing]]에 서비스별 모델과 예외를 정리했다. [[model-look-realism-2026-10]]에 개인화 적용 범위와 저장 응답 재검증 결과를 기록했다. 근거는 `backend/app/main.py:5542`와 `backend/app/main.py:5742`다.
+
+## [2026-12-17] ingest | 개인화 실생성 및 기능별 추정 원가
+66af589의 개인화 남녀 결과를 [[model-look-realism-2026-10]]에 추가했다. [[ai-model-routing]]에 표준 요금과 저장된 호출 사용량을 대조해 원화 예시를 기록했다.
+
+## [2026-12-17] ingest | 개인화 체형과 여백 보완
+[[model-look-realism-2026-10]]에 FLUX 개인화 남녀 각 한 장과 기본 모델 저장 원본의 배경 검증을 기록했다. 근거는 `backend/app/look_fit.py:10`, `backend/app/main.py:5404`다.
+
+## [2026-12-17] ingest | 개인화 잔머리 회색 번짐 보완
+[[model-look-realism-2026-10]]에 개인화 잔머리와 기본 모델 보존 검증을 기록했다. 근거는 `backend/app/look_hair.py:5`다.

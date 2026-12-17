@@ -7,14 +7,32 @@ from PIL import Image
 
 
 # 기본 모델과 개인화 모두 같은 구도, 조명, 상품 기준으로 촬영한다.
-SNAP_FRAME = """Frame a single person standing close to camera, centered head to toe. The whole figure fills 92% of the height,
-a thin strip of air above the crown and below both soles. Level mid-torso camera, natural portrait-lens perspective.
-Keep head size, leg length and shoulder width true to the person. Move the camera closer to frame them."""
+SNAP_FILL = 0.89
+SNAP_FRAME = f"""Full-length portrait, centered head to toe. The whole figure fills {SNAP_FILL:.0%} of the height.
+Leave a little breathing room above the hair and below both soles, almost equal on both ends.
+Level mid-torso camera, natural portrait-lens perspective. Keep natural head size, leg length and shoulder width."""
 
-SNAP_LIGHT = """Use a seamless, very light warm-neutral grey paper sweep merging into a matte floor. Broad diffused light
+PERSONAL_STUDIO = """Use a bright evenly lit near-white neutral grey photographic paper backdrop, pale grey floor,
+smooth from edge to edge. No brown tint, plaster, mottling, corner vignette or spotlight. Keep foot contact shadows local."""
+
+A_LINE_FIT = """The skirt must have the A-line silhouette in the skirt product photo. A fitted waistband releases into
+a broad, gently flared trapezoid. Side seams slope steadily outward from high hip to hem. The hem is visibly wider
+than the hips, with clear space around both knees. Keep the original length, seam lines and fabric stiffness.
+Do not taper the skirt into a pencil cut or invent pleats. Keep the hands and bag clear of the side seams."""
+
+_STUDIO_LIGHT = """Use a seamless, very light warm-neutral grey paper sweep merging into a matte floor. Broad diffused light
 slightly above camera left and white fill from the right, short feathered shadows directly at the soles.
 Neutral white balance on fabrics. Accurate dark tones, fine knit, stitching and natural creases in sharp focus.
-Clean unretouched skin, fine photographic grain, quiet contrast. No haze, halo, backdrop seam or set props."""
+Fine photographic grain, quiet contrast. No haze, halo, backdrop seam or set props."""
+
+SNAP_LIGHT = _STUDIO_LIGHT + " Clean unretouched skin."
+
+PERSONAL_LIGHT = _STUDIO_LIGHT + " " + (
+    "Flattering soft fill, gently even skin tone and soften under-eye shadows, retaining real pores, "
+    "smile lines, age and facial structure. A fresh, rested expression. A relaxed upright posture with open shoulders, "
+    "an easy neckline and well-fitted clothing following the real body contours. No beauty filter or reshaping."
+)
+
 
 SNAP_HANDS = """Keep hands apart on opposite sides of the body.
 No clasped or overlapping hands, folded arms, cuff adjustments or reaching across the torso."""
@@ -43,6 +61,10 @@ def _description(item):
     return " ".join(str(part or "") for part in (
         item.get("name"), item.get("material"), item.get("subtype"), style.get("material"), style.get("subtype"),
     )).lower()
+
+
+def is_a_line(item):
+    return bool(re.search(r"(?<![a-z])a[ -]?(?:라인|line(?![a-z]))|에이\s*라인", _description(item)))
 
 
 def is_denim(item):

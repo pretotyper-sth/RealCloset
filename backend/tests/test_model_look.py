@@ -7,7 +7,7 @@ from collections import deque
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
-from backend.app import look_fit, worn_product
+from backend.app import look_fit, look_hair, worn_product
 
 
 MAIN_PATH = Path(__file__).parents[1].joinpath("app/main.py")
@@ -54,7 +54,7 @@ def load():
         or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in CONSTS)
         or (isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") in CONSTS)
     ]
-    ns = {"Image": Image, "ImageChops": ImageChops, "ImageDraw": ImageDraw, "ImageFilter": ImageFilter, "io": io, "deque": deque, "Any": object, "worn_product": worn_product, "look_fit": look_fit}
+    ns = {"Image": Image, "ImageChops": ImageChops, "ImageDraw": ImageDraw, "ImageFilter": ImageFilter, "io": io, "deque": deque, "Any": object, "worn_product": worn_product, "look_fit": look_fit, "look_hair": look_hair}
     exec(compile(ast.Module(body=body, type_ignores=[]), "<model-look>", "exec"), ns)
     return ns
 
@@ -96,7 +96,7 @@ class ModelLookPromptTest(unittest.TestCase):
         self.assertIn("남자 코디 레퍼런스.png", src)
         self.assertIn("여자 코디 레퍼런스.png", src)
         self.assertIn("model-id-v11-", src)
-        self.assertIn("model-snap-v1-gender2-", src)
+        self.assertIn("model-snap-v2-gender2-", src)
         self.assertIn("look-identity", src)
         self.assertIn("01-default-reference.png", src)
         self.assertIn("02-default-look-reference.png", src)
@@ -244,7 +244,7 @@ class ModelLookPromptTest(unittest.TestCase):
     def test_profile_and_explicit_references_share_snap_framing_and_material_detail(self):
         for personal in (False, True):
             prompt = self.ns['_model_look_prompt_with_reference']("남성", [], personal=personal)
-            self.assertIn("92%", prompt)
+            self.assertIn("89%", prompt)
             self.assertNotIn("78 to 80%", prompt)
             self.assertIn("warm-neutral grey paper", prompt)
             self.assertIn("Broad diffused light", prompt)
@@ -255,14 +255,35 @@ class ModelLookPromptTest(unittest.TestCase):
             self.assertIn("sole thickness", prompt)
             self.assertNotIn(look_fit.TROUSER_FIT, prompt)
 
+    def test_personal_styling_keeps_age_and_build(self):
+        prompt = self.ns['_model_look_prompt_with_reference']
+        male = prompt('남성', [], personal=True, height='171', weight='79')
+        self.assertIn('moderately stocky', male)
+        self.assertIn('waist, slightly narrower than his chest', male)
+        self.assertIn('soften under-eye shadows', male)
+        self.assertIn('age and facial structure', male)
+        self.assertNotIn('Clean unretouched skin', male)
+        for h, w in [('171', '62'), ('171', ''), ('', '79')]:
+            self.assertNotIn('moderately stocky', prompt('남성', [], personal=True, height=h, weight=w))
+        self.assertNotIn('moderately stocky', prompt('여성', [], personal=True, height='171', weight='79'))
+        self.assertNotIn('soften under-eye shadows', prompt('남성', [], height='171', weight='79'))
+
+    def test_a_line_matches_the_product_only_for_a_line_skirts(self):
+        prompt = self.ns['_model_look_prompt_with_reference']
+        for item in [{'name':'A라인 미디 스커트'}, {'subtype':'A-line midi'},
+                     {'metadata':{'style':{'subtype':'에이 라인 스커트'}}}]:
+            self.assertIn(look_fit.A_LINE_FIT, prompt('여성', [dict(item, category='skirt')], personal=True))
+        for item in [dict(name='펜슬 스커트', category='skirt'), dict(name='A라인 원피스', category='dress')]:
+            self.assertNotIn(look_fit.A_LINE_FIT, prompt('여성', [item], personal=True))
+
     def test_snap_frames_the_whole_person_without_lengthening_legs(self):
         for top, bottom in [(20, 179), (7, 193)]:
             source = studio_look(160, 200, (58, top, 101, bottom))
             result = self.ns['_frame_studio_look'](source, match_grey=True, snap=True)
             img = Image.open(io.BytesIO(result)).convert('RGB')
             x0, y0, x1, y1 = img.convert('L').point(lambda v: 255 if v < 135 else 0).getbbox()
-            self.assertAlmostEqual(y0, 8, delta=1)
-            self.assertAlmostEqual(y1, 192, delta=1)
+            self.assertAlmostEqual(y0, 11, delta=1)
+            self.assertAlmostEqual(y1, 189, delta=1)
             self.assertAlmostEqual((x1-x0)/(y1-y0), 44/(bottom-top+1), delta=.012)
             self.assertEqual(img.getpixel((80, 100)), (28, 42, 72))
 
@@ -277,6 +298,48 @@ class ModelLookPromptTest(unittest.TestCase):
             for point in [(180, 110), (190, 219), (200, 260), (198, 478)]:
                 self.assertEqual(out.getpixel(point), img.getpixel(point))
             self.assertGreater(out.getpixel((15, 20))[0], 240)
+
+    def test_snap_normalizes_a_dim_corner_and_lateral_light_without_erasing_white_shoes(self):
+        img = Image.new('RGB', (400, 500))
+        for x in range(img.width):
+            v = 206 + min(29, x // 4)
+            img.paste((v, v - 3, v - 6), (x, 0, x + 1, img.height))
+        img.paste((157, 146, 137), (0, 0, 25, 16))
+        img.paste((31, 35, 40), (142, 40, 258, 440))
+        img.paste((243, 239, 236), (163, 440, 237, 463))
+        img.paste((212, 209, 206), (156, 457, 244, 463))
+        out = self.ns['_balance_studio_grey'](img, snap=True)
+        row = [out.getpixel((x, 245))[0] for x in range(5, 130)]
+        self.assertLessEqual(max(row) - min(row), 3)
+        self.assertGreater(min(row), 230)
+        for point in [(180, 180), (177, 453), (167, 461)]:
+            self.assertEqual(out.getpixel(point), img.getpixel(point))
+
+    def test_personal_snap_keeps_thin_flyaways_and_clears_old_paper_between_them(self):
+        fn = self.ns['_balance_studio_grey']
+        img = Image.new("RGB", (400, 500), (218, 215, 212))
+        draw = ImageDraw.Draw(img)
+        draw.ellipse((166, 30, 235, 86), fill=(24, 20, 17))
+        draw.ellipse((175, 47, 226, 89), fill=(225, 186, 155))
+        # 배경 마스크가 섬세한 가닥을 뭉뚱그리는 상황을 재현한다.
+        for x in (156, 161, 166):
+            draw.line((x, 42, x, 73), fill=(183, 180, 177), width=1)
+        draw.rectangle((150, 94, 255, 170), fill=(220, 219, 220))
+        original = fn(img, snap=True)
+        out = fn(img, snap=True, personal=True)
+        # 머리 바로 옆 배경이 바깥쪽의 회색과 이어지고, 가닥은 양쪽 배경에서 구분된다.
+        self.assertLessEqual(abs(out.getpixel((236, 55))[1] - out.getpixel((255, 55))[1]), 2)
+        for x in (156, 161, 166):
+            self.assertGreater(out.getpixel((x - 1, 55))[1] - out.getpixel((x, 55))[1], 25)
+        for point in [(200, 39), (196, 57), (40, 44)]:
+            self.assertEqual(out.getpixel(point), original.getpixel(point))
+        self.assertIsNone(ImageChops.difference(original, out).crop((0, 93, 400, 500)).getbbox())
+
+    def test_personal_snap_leaves_plain_studio_and_non_snap_unchanged(self):
+        fn = self.ns['_balance_studio_grey']
+        for snap in (False, True):
+            img = Image.new("RGB", (320, 400), (222, 220, 219))
+            self.assertIsNone(ImageChops.difference(fn(img, snap=snap), fn(img, snap=snap, personal=True)).getbbox())
 
     def test_personal_framing_and_backdrop(self):
         for top, bottom in [(4, 194), (24, 176)]:
@@ -479,14 +542,14 @@ class ModelLookPromptTest(unittest.TestCase):
         self.assertNotIn("face_bytes", src)
         self.assertIn('_look_gender_key', src)
         self.assertIn("OPENAI_IMAGE_QUALITY_LOOK", src)
-        self.assertIn("model-snap-v1-gender2-", src)
+        self.assertIn("model-snap-v2-gender2-", src)
         self.assertNotIn("_smooth_look_backdrop", src)
         self.assertIn("OPENAI_IMAGE_MODEL_LOOK", src)
         self.assertNotIn("_flatten_look_plate", src)
         self.assertNotIn("_normalize_look_background", src)
         self.assertIn("_remove_look_background_seams(out)", src)
         self.assertIn("_crop_look_to_card(out)", src)
-        self.assertIn("_frame_studio_look(out, match_grey=True, warm_studio=use_lite, snap=True)", src)
+        self.assertIn("_frame_studio_look(out, match_grey=True, warm_studio=use_lite, snap=True, personal=personal)", src)
         looks_src = MAIN_PATH.read_text()
         start = looks_src.index("def live_coordinate_looks")
         end = looks_src.index("\ndef ", start + 1)

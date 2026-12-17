@@ -83,8 +83,8 @@ class StudioLookPipelineTest(unittest.TestCase):
         self.assertEqual(meta['provider'], 'bfl')
         self.assertEqual(meta['cost_usd'], 0.011)
         self.assertEqual(meta['reference_id'], 'pose-a')
-        self.assertTrue(meta['cache_key'].startswith('cast-snap-v1-'))
-        self.assertIn('92%', flux.generate.call_args.args[1])
+        self.assertTrue(meta['cache_key'].startswith('cast-snap-v2-'))
+        self.assertIn('89%', flux.generate.call_args.args[1])
 
     def test_missing_shoe_photo_does_not_generate_partial_outfit(self):
         for personal in (False, True):
@@ -113,7 +113,7 @@ class StudioLookPipelineTest(unittest.TestCase):
         self.assertIn('171 cm', prompt)
         self.assertIn('79 kg', prompt)
         self.assertIn(look_fit.SNAP_FRAME, prompt)
-        self.assertIn(look_fit.SNAP_LIGHT, prompt)
+        self.assertIn(look_fit.PERSONAL_LIGHT, prompt)
         self.assertIn(flux.MODEL, ns['log_ai_usage'].call_args.args[3]['cache_key'])
         ns['openai_client'].with_options.assert_not_called()
 
@@ -182,7 +182,7 @@ class StudioLookPipelineTest(unittest.TestCase):
             self.assertEqual(len(refs), 3 if personal else 2)
             self.assertIn(f'denim in image {len(refs)}', prompt)
             self.assertIn(look_fit.SNAP_FRAME, prompt)
-            self.assertIn(look_fit.SNAP_LIGHT, prompt)
+            self.assertIn(look_fit.PERSONAL_LIGHT if personal else look_fit.SNAP_LIGHT, prompt)
             self.assertIn(look_fit.TROUSER_FIT, prompt)
             if personal:
                 self.assertIn('164 cm', prompt)
@@ -231,7 +231,7 @@ class StudioLookPipelineTest(unittest.TestCase):
         self.assertIn('not body shape', request['prompt'])
         self.assertEqual(ns['_garment_edit_images'].call_args.kwargs['start_at'], 3)
         cache_key = ns['supabase_admin'].table.return_value.select.return_value.eq.return_value.eq.call_args.args[1]
-        self.assertIn('-personal-body2-facepose1-', cache_key)
+        self.assertIn('-personal-body2-facepose1-hair1-', cache_key)
 
     def test_body_only_personalization_uses_measurements_and_separate_cache(self):
         keys = []
@@ -271,10 +271,10 @@ class StudioLookPipelineTest(unittest.TestCase):
                 ns['stamp_look'] = MagicMock(wraps=stamp_look)
                 self.assertEqual(self.generate(ns, **kwargs), 'https://example.test/look.png')
                 self.assertEqual(ns['_frame_studio_look'].call_args.kwargs,
-                                 dict(match_grey=True, warm_studio=False, snap=True))
+                                 dict(match_grey=True, warm_studio=False, snap=True, personal=kwargs.get('personal', False)))
                 ns['stamp_look'].assert_called_once_with(framed)
                 path, data, mime = ns['upload_bytes'].call_args.args
-                self.assertIn('/cast-snap-v1-' if cast else '/model-snap-v1-', path)
+                self.assertIn('/cast-snap-v2-' if cast else '/model-snap-v2-', path)
                 self.assertTrue(path.endswith('-wm1.png'))
                 self.assertEqual(mime, 'image/png')
                 self.assertEqual(data, stamp_look(framed))
