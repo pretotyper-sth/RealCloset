@@ -40,7 +40,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 from pydantic import BaseModel
 from supabase import Client, create_client
 
-from . import flux_looks, lite_images, look_fit, look_hair, product_mask, shoe_completion, worn_product
+from . import flux_looks, lite_images, look_fit, look_floor, look_hair, product_mask, shoe_completion, worn_product
 from .look_branding import stamp_look
 from .look_references import REFERENCE_REV, choose_studio_reference
 
@@ -4807,11 +4807,12 @@ def _model_look_outfit_rules(items: list[dict[str, Any]]) -> str:
     )
 
 
-def _personal_look_body_note(height: str | None, weight: str | None, gender: str | None = None) -> str:
+def _personal_look_body_note(height: str | None, weight: str | None, gender: str | None = None, *, profile_only: bool = False) -> str:
     identity = (
         "Preserve Image 1's face and hair, not the source photograph's pose. Render the same face "
         "in a level, near-frontal view. Do not copy its head yaw, roll, pitch, clothes, background or crop. "
-        "Connect head and neck naturally. Image 2 supplies a pose example, not body shape or lighting. "
+        "Connect head and neck naturally. "
+        + ("" if profile_only else "Image 2 supplies a pose example, not body shape or lighting. ")
     )
     try:
         h, w = float(height or ""), float(weight or "")
@@ -4844,7 +4845,9 @@ def _personal_look_body_note(height: str | None, weight: str | None, gender: str
     return (
         shape + f"The user's recorded height is {h:g} cm and weight is {w:g} kg. "
         f"Use this approximate visual body-build preset: {build}. "
-        "The measured build takes priority over both reference images. Rebuild the body below the neck "
+        + ("The measured build takes priority over the portrait. " if profile_only else
+           "The measured build takes priority over both reference images. ")
+        + "Rebuild the body below the neck "
         "with restrained, believable volume at waist, arms and thighs. Keep garment cuts true to the products. "
         "Represent stature through anatomy, not zoom or crop. This is not an exact body scan or fit prediction. "
         + identity
@@ -4863,10 +4866,11 @@ def _model_look_prompt_with_reference(
     personal: bool = False,
     height: str | None = None,
     weight: str | None = None,
+    profile_only: bool = False,
 ) -> str:
     if personal:
-        reference_lines = "Image 1 is facial-identity evidence only. Image 2 is the pose and look framing."
-        body_lines = _personal_look_body_note(height, weight, gender)
+        reference_lines = look_fit.PROFILE_FACE if profile_only else "Image 1 is facial-identity evidence only. Image 2 is the pose and look framing."
+        body_lines = _personal_look_body_note(height, weight, gender, profile_only=profile_only)
     else:
         reference_lines = "Image 1 is the person and look framing."
         body_lines = (
@@ -4887,7 +4891,8 @@ def _model_look_prompt_with_reference(
             "Preserve facial identity only; construct a naturally proportioned full body independently of the profile portrait. ")
            if personal else "Keep the person's identity and full body. ")
         + ("Pose the body with the same relaxed, varied fashion-snapshot quality as a non-personalized look. "
-           "Follow Image 2's full-body pose when available; let the torso, arms and legs move naturally rather than locking them to Image 1. "
+           + ("" if profile_only else "Follow Image 2's full-body pose when available. ")
+           + "Let the torso, arms and legs move naturally rather than locking them to Image 1. "
            "A front-facing face does not require a stiff, symmetric body; keep the head, neck and shoulders anatomically connected. "
            if personal else
            "Follow Image 1's relaxed pose, expression and gaze. ") +
@@ -5483,6 +5488,7 @@ def _balance_studio_grey(img: Image.Image, *, warm_studio: bool = False, snap: b
         sweep.putdata([(245, 244, 241), (240, 240, 238), (233, 233, 231), (237, 236, 233)])
         background = sweep.resize(img.size, Image.Resampling.BICUBIC)
         result = Image.composite(background, img, mask)
+        look_floor.soften(img, result, background)
         if personal:
             look_hair.refine_edges(img, result, background, mask)
         return result
@@ -5636,12 +5642,12 @@ def generate_model_look_image(
     if pose:
         composition_tag += "-" + hashlib.sha256(pose.encode()).hexdigest()[:8]
     if use_cast:
-        key = f"cast-snap-v2-{look_model}-{hem_seed}-{cast_gender}-{composition_tag}-{REFERENCE_REV}"
+        key = f"cast-snap-v2-{look_model}-{hem_seed}-{cast_gender}-{composition_tag}-floor1-{REFERENCE_REV}"
     elif personal:
         identity_tag = hashlib.sha256(reference_png or b'').hexdigest()[:12]
-        key = f"model-snap-v2-gender2-{hem_seed}-{cast_gender}-personal-body2-facepose1-hair1-{identity_tag}-{composition_tag}-{str(height or '').strip()}-{str(weight or '').strip()}-{look_model}-{quality}-{REFERENCE_REV}"
+        key = f"model-snap-v2-gender2-{hem_seed}-{cast_gender}-personal-body2-facepose1-hair1-{identity_tag}-{composition_tag}-{str(height or '').strip()}-{str(weight or '').strip()}-{look_model}-{quality}-floor1-{REFERENCE_REV}"
     else:
-        key = f"model-snap-v2-gender2-{hem_seed}-{cast_gender}-{composition_tag}-{look_model}-{quality}-{REFERENCE_REV}"
+        key = f"model-snap-v2-gender2-{hem_seed}-{cast_gender}-{composition_tag}-{look_model}-{quality}-floor1-{REFERENCE_REV}"
     t0 = time.perf_counter()
     cached = (
         supabase_admin.table("generated_images")
@@ -5689,10 +5695,13 @@ def generate_model_look_image(
         studio_reference = None
         if use_cast and cast_gender == "x":
             cast_gender = flux_looks.random_gender()
+        # 체형만 적용하면 기준 캐릭터를 유지한다. 얼굴 적용 시 포즈는 문장으로만 보낸다.
+        profile_only = bool(personal and (use_flux or use_lite) and reference_png
+                            and reference_png != composition_reference_png)
         composition = composition_reference_png
-        if (composition is None and not (reference_png and not personal)) or (personal and pose):
+        if profile_only or (composition is None and not (reference_png and not personal)) or (personal and pose):
             studio_reference = choose_studio_reference(cast_gender, user_id, pose)
-            if studio_reference and composition is None and not trouser_fit:
+            if studio_reference and composition is None and not trouser_fit and not profile_only:
                 composition = _image_bytes_to_png(studio_reference["path"].read_bytes())
         pose_note = ""
         if studio_reference:
@@ -5719,23 +5728,23 @@ def generate_model_look_image(
         else:
             composition = composition or reference_png or _ensure_model_identity_png(user_id, gender)
             identity = reference_png or composition
-            if personal and height and weight and composition and identity == composition:
+            if personal and not profile_only and height and weight and composition and identity == composition:
                 # Body-only personalization keeps the existing cropped default identity path.
                 identity = composition = _personal_look_framing_reference(composition)
             prompt = _model_look_prompt_with_reference(
                 gender, items, wish, hem_seed,
                 mood=mood, occasion=occasion, styles=styles, user_request=user_request,
-                personal=personal, height=height, weight=weight,
+                personal=personal, height=height, weight=weight, profile_only=profile_only,
             )
             if pose_note:
-                prompt += "\nPose direction takes priority over the example pose. " + pose_note
+                prompt += ("\nPose direction: " if profile_only else "\nPose direction takes priority over the example pose. ") + pose_note
             if AI_TEST_MODE:
                 print("[model-look] TEST MODE — 기준 인물만, AI 미호출 ($0)", flush=True)
                 out = identity or _model_look_board(items)
             elif use_lite or use_flux:
                 if not identity or (personal and not composition):
                     return None
-                refs = [identity, composition] if personal else [identity]
+                refs = [identity, composition] if personal and not profile_only else [identity]
                 garments = _garment_edit_images(items, start_at=len(refs) + 1, limit=10 - len(refs))
                 if not garments or len(garments) < sum(bool(i.get("storage_path")) for i in items):
                     return None

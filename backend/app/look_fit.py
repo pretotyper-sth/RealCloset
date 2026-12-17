@@ -12,6 +12,11 @@ SNAP_FRAME = f"""Full-length portrait, centered head to toe. The whole figure fi
 Leave a little breathing room above the hair and below both soles, almost equal on both ends.
 Level mid-torso camera, natural portrait-lens perspective. Keep natural head size, leg length and shoulder width."""
 
+PROFILE_FACE = """Image 1 is facial-identity evidence only. Reproduce this specific adult's facial proportions,
+eye shape, eyelids, brows, nose bridge, lip contour, jawline, hairline, part and individual fringe strands.
+Keep eyes level and the gaze towards the lens. Replace all clothing in the portrait.
+Images 2 onward are exclusively product references. Use the written pose direction for the body."""
+
 PERSONAL_STUDIO = """Use a bright evenly lit near-white neutral grey photographic paper backdrop, pale grey floor,
 smooth from edge to edge. No brown tint, plaster, mottling, corner vignette or spotlight. Keep foot contact shadows local."""
 
@@ -21,7 +26,8 @@ than the hips, with clear space around both knees. Keep the original length, sea
 Do not taper the skirt into a pencil cut or invent pleats. Keep the hands and bag clear of the side seams."""
 
 _STUDIO_LIGHT = """Use a seamless, very light warm-neutral grey paper sweep merging into a matte floor. Broad diffused light
-slightly above camera left and white fill from the right, short feathered shadows directly at the soles.
+from the front with equal soft fill on both sides. Only a small contact shadow directly touching each outsole.
+Clear evenly lit floor to the left and right of the shoes. No projected side shadow, floor stains or reflections.
 Neutral white balance on fabrics. Accurate dark tones, fine knit, stitching and natural creases in sharp focus.
 Fine photographic grain, quiet contrast. No haze, halo, backdrop seam or set props."""
 

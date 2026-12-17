@@ -1577,3 +1577,6 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 
 ## [2026-12-17] fix | 모자와 상의 정렬 및 아우터 겹침 해소
 [[ai-model-routing]]에 조합별 배치와 실제 크기 비교를 기록했다. `frontend/src/look-layout.js:49`와 `frontend/tests/look-flatlay.test.mjs:62` 참조.
+
+## [2026-12-17] fix | 개인화 얼굴 단독 참고와 기본 모델 공통 접지 그림자
+[[model-look-realism-2026-10]]에 전신 89% 유지와 포즈 전달 방식을 기록했다. 근거는 `backend/app/look_floor.py:5`와 `frontend/src/look-portrait.js:2`다.

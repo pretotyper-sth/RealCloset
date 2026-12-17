@@ -168,7 +168,7 @@ def choose_studio_reference(gender: str, user_id: str, pose: str = "") -> dict |
         _DECKS[key] = (order, decks, group, variants)
         if len(_DECKS) > 256:
             _DECKS.popitem(last=False)
-    direction = _FRONT_VARIANTS[label][1] if alternate else _STANCE.get(label, "Follow the hand positions and stance of image 2.")
+    direction = _FRONT_VARIANTS[label][1] if alternate else _STANCE.get(label, "Stand relaxed with a natural weight shift and hands apart.")
     note = _POSE_NOTES[group] + " " + direction
     if pose == "편안하게 기대기":
         note = "Lean comfortably to one side with a relaxed shoulder and both feet grounded."

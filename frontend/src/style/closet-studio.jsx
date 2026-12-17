@@ -103,7 +103,7 @@ export function ClosetStudio({ctx,onClose}) {
     setSubmitting(true);setError('');
     try {
       const prepared=await Promise.all(pieces.filter(x=>x.resource).map(materialImage));
-      const job=await request(character?'/character':'/dress',json({request_id:crypto.randomUUID(),generation_revision:'personal-body2',item_ids:pieces.filter(x=>!x.resource).map(x=>x.serverId||x.id),resources:prepared.map(x=>({...x,category:({상의:'top',하의:'bottom',신발:'shoes',아우터:'outer',가방:'bag',소품:'accessory'}[group(x)]||x.category)})),gender:gender==='m'?'남성':'여성',personal:custom,face:custom&&useFace?(ctx.prefs.avatar||''):'',height:custom&&useBody?(ctx.prefs.height||''):'',weight:custom&&useBody?(ctx.prefs.weight||''):'',personal_color:custom&&useColor?(ctx.prefs.personalColor||''):'',styles:ctx.prefs.styles||[],pose}));
+      const job=await request(character?'/character':'/dress',json({request_id:crypto.randomUUID(),generation_revision:'personal-body2',item_ids:pieces.filter(x=>!x.resource).map(x=>x.serverId||x.id),resources:prepared.map(x=>({...x,category:({상의:'top',하의:'bottom',신발:'shoes',아우터:'outer',가방:'bag',소품:'accessory'}[group(x)]||x.category)})),gender:gender==='m'?'남성':'여성',personal:custom,face:custom&&useFace?await window.prepareLookPortrait(ctx.prefs.avatar):'',height:custom&&useBody?(ctx.prefs.height||''):'',weight:custom&&useBody?(ctx.prefs.weight||''):'',personal_color:custom&&useColor?(ctx.prefs.personalColor||''):'',styles:ctx.prefs.styles||[],pose}));
       setPending(job.id);window.dispatchEvent(new Event('lb-closet-jobs'));
     }catch(e){setError(e.message);}finally{setSubmitting(false);}
   },[selected,submitting,pending,ctx.prefs,pose,personal,useFace,useBody,useColor,gender]);

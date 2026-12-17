@@ -100,7 +100,7 @@ class StudioLookPipelineTest(unittest.TestCase):
             ns['openai_client'].with_options.assert_not_called()
             ns['upload_bytes'].assert_not_called()
 
-    def test_personal_flux_preserves_reference_order_and_separate_cache(self):
+    def test_personal_flux_keeps_only_profile_before_garments_and_separate_cache(self):
         ns = pipeline_namespace()
         flux = ns['flux_looks']
         flux.MODEL = 'flux-3-image-klein'
@@ -109,7 +109,12 @@ class StudioLookPipelineTest(unittest.TestCase):
         ns['_garment_edit_images'].return_value = [io.BytesIO(b'item')]
         self.assertTrue(self.generate(ns, personal=True, reference_png=b'face', height='171', weight='79'))
         refs, prompt = flux.generate.call_args.args
-        self.assertEqual(refs, [b'face', ns['choose_studio_reference'].return_value['path'].read_bytes.return_value, b'item'])
+        self.assertEqual(refs, [b'face', b'item'])
+        ns['choose_studio_reference'].return_value['path'].read_bytes.assert_not_called()
+        self.assertIn(look_fit.PROFILE_FACE, prompt)
+        self.assertNotIn("Image 2", prompt)
+        self.assertIn('Custom stance.', prompt)
+        self.assertIn('-floor1-', ns['log_ai_usage'].call_args.args[3]['cache_key'])
         self.assertIn('171 cm', prompt)
         self.assertIn('79 kg', prompt)
         self.assertIn(look_fit.SNAP_FRAME, prompt)
@@ -117,7 +122,7 @@ class StudioLookPipelineTest(unittest.TestCase):
         self.assertIn(flux.MODEL, ns['log_ai_usage'].call_args.args[3]['cache_key'])
         ns['openai_client'].with_options.assert_not_called()
 
-    def test_personal_studio_keeps_face_and_character_and_uses_selected_pose(self):
+    def test_personal_studio_excludes_character_and_uses_selected_pose(self):
         ns = pipeline_namespace()
         flux = ns['flux_looks']
         flux.MODEL = 'flux-3-image-klein'
@@ -128,8 +133,8 @@ class StudioLookPipelineTest(unittest.TestCase):
                                       composition_reference_png=b'character', pose='한 걸음 걷기'))
         ns['choose_studio_reference'].assert_called_once_with('m', 'account-a', '한 걸음 걷기')
         refs, prompt = flux.generate.call_args.args
-        self.assertEqual(refs, [b'face', b'character', b'item'])
-        self.assertIn('takes priority over the example pose. Custom stance.', prompt)
+        self.assertEqual(refs, [b'face', b'item'])
+        self.assertIn('Pose direction: Custom stance.', prompt)
         self.assertIn(look_fit.SNAP_HANDS, prompt)
         self.assertIn(look_fit.SNAP_EXPRESSION, prompt)
         self.assertIn(look_fit.SNAP_FRAME, prompt)
@@ -179,7 +184,7 @@ class StudioLookPipelineTest(unittest.TestCase):
             self.assertTrue(ns['generate_model_look_image']('u', ['p'], [row], '여성', **opts))
             refs, prompt = lite.generate.call_args.args
             self.assertEqual(refs[0], b'face' if personal else b'cast')
-            self.assertEqual(len(refs), 3 if personal else 2)
+            self.assertEqual(len(refs), 2)
             self.assertIn(f'denim in image {len(refs)}', prompt)
             self.assertIn(look_fit.SNAP_FRAME, prompt)
             self.assertIn(look_fit.PERSONAL_LIGHT if personal else look_fit.SNAP_LIGHT, prompt)

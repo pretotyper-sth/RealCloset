@@ -722,6 +722,13 @@ async function liveJSON(url, options = {}) {
   const timeoutMs = options.timeoutMs || 165000;
   const streamTimeoutMs = options.streamTimeoutMs || 0;
   const { timeoutMs: _t, streamTimeoutMs: _st, onProgress, onLook, onOutfit, onWish, onOrder, onView, onEmbed, ...fetchOpts } = options;
+  if ((url === '/api/live/coordinate' || url === '/api/live/coordinate/looks') && typeof fetchOpts.body === 'string') {
+    const request = JSON.parse(fetchOpts.body);
+    if (request.personal_model_look && request.face_data_url) {
+      request.face_data_url = await window.prepareLookPortrait(request.face_data_url);
+      fetchOpts.body = JSON.stringify(request);
+    }
+  }
   const headers = { ...(options.headers || {}) };
   // GET에 application/json을 붙이면 매번 CORS preflight가 나간다.
   // Render가 잠든 직후 OPTIONS가 실패하면 '네트워크가 불안정해요'로 떨어진다.

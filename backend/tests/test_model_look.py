@@ -7,7 +7,7 @@ from collections import deque
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
-from backend.app import look_fit, look_hair, worn_product
+from backend.app import look_fit, look_floor, look_hair, worn_product
 
 
 MAIN_PATH = Path(__file__).parents[1].joinpath("app/main.py")
@@ -54,7 +54,7 @@ def load():
         or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in CONSTS)
         or (isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") in CONSTS)
     ]
-    ns = {"Image": Image, "ImageChops": ImageChops, "ImageDraw": ImageDraw, "ImageFilter": ImageFilter, "io": io, "deque": deque, "Any": object, "worn_product": worn_product, "look_fit": look_fit, "look_hair": look_hair}
+    ns = {"Image": Image, "ImageChops": ImageChops, "ImageDraw": ImageDraw, "ImageFilter": ImageFilter, "io": io, "deque": deque, "Any": object, "worn_product": worn_product, "look_fit": look_fit, "look_floor": look_floor, "look_hair": look_hair}
     exec(compile(ast.Module(body=body, type_ignores=[]), "<model-look>", "exec"), ns)
     return ns
 
@@ -314,6 +314,18 @@ class ModelLookPromptTest(unittest.TestCase):
         self.assertGreater(min(row), 230)
         for point in [(180, 180), (177, 453), (167, 461)]:
             self.assertEqual(out.getpixel(point), img.getpixel(point))
+
+    def test_snap_reduces_long_shadow_without_touching_the_sole_or_contact(self):
+        img = Image.new("RGB", (400, 500), (235, 234, 232))
+        for x in range(65, 180):
+            v = 235 - min(52, x - 65)
+            img.paste((v, v-1, v-3), (x, 435, x+1, 470))
+        img.paste((48, 36, 22), (180, 440, 230, 470))
+        for personal in [True, False]:
+            out = self.ns['_balance_studio_grey'](img, snap=True, personal=personal)
+            self.assertGreater(out.getpixel((125, 450))[0], 220)
+            self.assertEqual(out.getpixel((190, 460)), img.getpixel((190, 460)))
+            self.assertEqual(out.getpixel((179, 460)), img.getpixel((179, 460)))
 
     def test_personal_snap_keeps_thin_flyaways_and_clears_old_paper_between_them(self):
         fn = self.ns['_balance_studio_grey']

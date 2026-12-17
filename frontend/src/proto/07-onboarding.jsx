@@ -792,4 +792,9 @@ function Onboarding({ mode = 'signup', initial, onDone, onCancel }) {
 }
 
 // 프로필·AI 착장도 같은 얼굴 판정·문구를 쓰도록 공유한다.
+window.prepareLookPortrait = async src => {
+  if (!src) return '';
+  const { lookPortrait } = await import('../look-portrait.js').catch(() => ({}));
+  return lookPortrait ? lookPortrait(src, getFaceDetector) : src;
+};
 Object.assign(window, { SocialLoginButtons, Onboarding, Landing, Login, countFacesInImage, faceCountError });
