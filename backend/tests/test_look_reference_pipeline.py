@@ -204,6 +204,22 @@ class StudioLookPipelineTest(unittest.TestCase):
             ns['flux_looks'].generate.assert_not_called()
             ns['openai_client'].with_options.assert_not_called()
 
+    def test_manual_look_distinguishes_missing_provider_from_credit_limit(self):
+        from fastapi import HTTPException
+        ns = pipeline_namespace()
+        ns['HTTPException'] = HTTPException
+        ns['flux_looks'].configured.return_value = False
+        with self.assertRaises(HTTPException) as missing:
+            self.generate(ns, explicit=True)
+        self.assertEqual(missing.exception.status_code, 503)
+        ns['charge_credit'].assert_not_called()
+        ns['flux_looks'].configured.return_value = True
+        ns['charge_credit'].return_value = False
+        with self.assertRaises(HTTPException) as limited:
+            self.generate(ns, explicit=True)
+        self.assertEqual(limited.exception.status_code, 402)
+        ns['flux_looks'].generate.assert_not_called()
+
     def test_no_key_never_charges_or_falls_back(self):
         ns = pipeline_namespace()
         ns['flux_looks'].configured.return_value = False

@@ -121,7 +121,7 @@ function TodayCard({ outfit, saved, onSave, worn, onWear, wearLocked, styleLabel
             display: 'block', width: '100%', cursor: onOpen ? 'pointer' : 'default', textAlign: 'left', position: 'relative',
           }}
         >
-          <LookComposite outfit={displayOutfit} items={items} ratio="4 / 5" looking={looking} aiMark="icon" infoButton infoRight={actionInset + 2 * actionStep} infoSize={actionSize} infoBottom={actionInset} aiMarkSize={24} aiMarkInset={7} />
+          <LookComposite reserveActions outfit={displayOutfit} items={items} ratio="4 / 5" looking={looking} aiMark="icon" infoButton infoRight={actionInset + 2 * actionStep} infoSize={actionSize} infoBottom={actionInset} aiMarkSize={24} aiMarkInset={7} />
         </div>
         {(onExpand || onOpen) && LookExpandBadge ? <button type="button" aria-label="크게 보기" title="크게 보기"
           onClick={() => onExpand ? onExpand(displayOutfit, items) : onOpen(outfit)}

@@ -1944,6 +1944,7 @@ function App() {
     });
     bumpDaily();
     const completed = new Set();
+    let failureMessage = '착장 이미지 생성에 실패했어요. 잠시 후 다시 시도해 주세요.';
     // 요청 대기부터 표시하고 서버 단계(prep/dress/finish/save)가 오면 이어받는다.
     const markStage = (id, key) => {
       if (!id || !key) return;
@@ -2004,10 +2005,16 @@ function App() {
       return n;
     } catch (error) {
       if (!force) throw error;
+      if ([
+        '지금은 AI 착장 서비스를 이용할 수 없어요.',
+        '착장 이미지를 만들 크레딧이 부족해요.',
+        '프로필 사진을 먼저 등록해 주세요.',
+        '네트워크 연결이 불안정해요. 잠시 후 다시 시도해 주세요.',
+      ].includes(error?.message)) failureMessage = error.message;
       return completed.size;
     } finally {
       if (force && targets.some(outfit => !completed.has(outfit.id))) {
-        showToast('착장 이미지 생성에 실패했어요. 잠시 후 다시 시도해 주세요.', undefined, { extended: true });
+        showToast(failureMessage, undefined, { extended: true });
       }
       targets.forEach((o) => {
         lookInflight.current.delete(o.id);

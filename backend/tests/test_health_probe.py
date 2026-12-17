@@ -17,12 +17,17 @@ class HealthProbeTests(unittest.TestCase):
         health = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'health')
         health.decorator_list = []
         self.db = MagicMock()
-        self.env = dict(Any=object, HTTPException=HTTPException, require_supabase=MagicMock(), supabase_admin=self.db,
+        self.env = dict(flux_looks=MagicMock(), lite_images=MagicMock(), Any=object, HTTPException=HTTPException, require_supabase=MagicMock(), supabase_admin=self.db,
                         openai_client=None, SUPABASE_URL='url', SUPABASE_SERVICE_ROLE_KEY='secret', DEPLOY_REV='revision', LOOK_TEST_LIMIT=1)
         exec(compile(ast.Module(body=[health], type_ignores=[]), '<health>', 'exec'), self.env)
 
     def test_regular_health_does_not_query_database(self):
-        self.assertTrue(self.env['health']()['ok'])
+        self.env['flux_looks'].configured.return_value = False
+        self.env['lite_images'].configured.return_value = True
+        result = self.env['health']()
+        self.assertTrue(result['ok'])
+        self.assertIs(result['flux'], False)
+        self.assertIs(result['google_lite'], True)
         self.db.table.assert_not_called()
 
     def test_database_probe_reads_one_row_without_returning_personal_data(self):

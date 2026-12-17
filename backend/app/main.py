@@ -5580,6 +5580,7 @@ def generate_model_look_image(
     user_request: str = "",
     stage: Callable[[str], None] | None = None,
     personal: bool = False,
+    explicit: bool = False,
     height: str | None = None,
     weight: str | None = None,
     pose: str = "",
@@ -5657,7 +5658,14 @@ def generate_model_look_image(
         print(f"[timing] model-look cache=1 key={key[-24:]} duration_ms={ms}", flush=True)
         return cached[0].get("image_url")
     configured = lite_images.configured() if use_lite else (use_flux or (not use_cast and openai_client))
-    if not AI_TEST_MODE and (not configured or not charge_credit(user_id, "model_look", {"cache_key": key})):
+    if not AI_TEST_MODE and not configured:
+        print(f"[model-look] provider not configured model={look_model}", flush=True)
+        if explicit:
+            raise HTTPException(status_code=503, detail="지금은 AI 착장 서비스를 이용할 수 없어요.")
+        return None
+    if not AI_TEST_MODE and not charge_credit(user_id, "model_look", {"cache_key": key}):
+        if explicit:
+            raise HTTPException(status_code=402, detail="착장 이미지를 만들 크레딧이 부족해요.")
         return None
 
     def generate(refs, prompt, products, metadata):
@@ -5920,6 +5928,8 @@ def health(db: bool = False) -> dict[str, Any]:
         "supabase": bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY),
         "rev": (DEPLOY_REV or "")[:12],
         "look_test_limit": LOOK_TEST_LIMIT,
+        "flux": flux_looks.configured(),
+        "google_lite": lite_images.configured(),
         **({"database": True} if db else {}),
     }
 
@@ -9470,7 +9480,7 @@ def _apply_model_looks(
             occasion="daily outfit",
             styles=outfit.get("styles") or [],
             user_request=outfit.get("label") or "",
-            stage=stage,
+            stage=stage, explicit=explicit,
             personal=personal, height=height, weight=weight,
         )
 
@@ -9484,7 +9494,7 @@ def _apply_model_looks(
                 if url:
                     persist(outfit, url)
                 elif explicit:
-                    raise HTTPException(status_code=402, detail="AI 착장 이미지를 만들지 못했어요. 크레딧이나 이미지 설정을 확인해 주세요.")
+                    raise HTTPException(status_code=502, detail="착장 이미지 생성에 실패했어요. 잠시 후 다시 시도해 주세요.")
             except Exception as exc:  # noqa: BLE001
                 print(f"[model-look] sequential skip: {exc}", flush=True)
                 if explicit:

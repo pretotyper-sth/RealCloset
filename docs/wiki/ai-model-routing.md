@@ -51,3 +51,12 @@
 - 라이브 추천 및 생성은 `backend/app/main.py:4474`, `backend/app/main.py:9507`, `backend/app/main.py:9834`, `backend/app/main.py:9866`, `backend/app/main.py:9977`, `backend/app/closet_jobs.py:246`에서 확인한다.
 - 착장 모델 선택과 구도는 `backend/app/main.py:5586`, `backend/app/main.py:5634`, `backend/app/main.py:5742`, `backend/app/look_fit.py:10`, `backend/app/flux_looks.py:16`에서 확인한다. 바로 보기는 `backend/app/main.py:8872`, `backend/app/lite_images.py:10`에서 확인한다.
 - 보조 기능은 `backend/scripts/backfill_style_attrs.py:77`, `backend/app/main.py:3097`, `backend/app/main.py:3339`, `backend/app/main.py:4596`, `backend/app/main.py:5032`, `backend/app/main.py:6096`에서 확인한다.
+
+## 2026-12-17 오늘의 추천 코디 운영 점검
+
+운영 버전 `404c31f`에서 수동 착장 요청 두 번이 설정 오류와 잔액 부족을 구분하지 않는 402로 기록됐다. Render 서비스 변수 목록에는 `GEMINI_API_KEY`가 있고 `BFL_API_KEY`가 없었다. 해당 버전의 `charge_credit`은 항상 True였다. 일반 기본 착장은 FLUX 키가 없으면 생성 전에 중단된다. 데님은 Google Lite 경로를 유지한다.
+
+- `backend/app/main.py:5661`에서 캐시 확인 후 수동 요청만 설정 누락과 크레딧 부족을 구별한다. 스트리밍 응답은 본문의 오류를 확인한다. `frontend/src/proto/09-app.jsx:2008`에서 허용한 안내만 표시한다.
+- 배포 시 `backend/app/main.py:5931`의 `/health`에서 `flux`와 `google_lite` 두 값이 true인지 확인한다. 키의 존재만 확인한다. 잔액과 실제 생성 성공 여부는 별도 검증이 필요하다.
+- `frontend/src/proto/06-today.jsx:124`의 카드에서만 상품 이미지 하단에 버튼 높이와 여백을 확보한다. `frontend/src/look-layout.js:18`에서 기본 조합의 신발 크기를 유지한다. `frontend/src/proto/05-screens-cde.jsx:339`에서 크기별 배치와 캐시를 구분한다. 착장 원본과 확대 화면은 유지한다.
+- 모자나 겉옷을 함께 보여 줄 때는 `frontend/src/look-layout.js:49`의 `productSlots`가 실제 상품 윤곽을 바탕으로 모자·상의·겉옷을 한 열에 배치한다. 바지와 신발은 오른쪽에 둔다. 원피스와 아우터가 함께 있으면 원피스가 오른쪽으로 이동한다. `frontend/tests/look-flatlay.test.mjs:62`에서 6개 조합과 5개 여백 조건으로 겹침을 검사한다.

@@ -1,4 +1,4 @@
-import { editorialSlots, outfitPrice } from '../look-layout.js';
+import { productSlots, outfitPrice } from '../look-layout.js';
 /* @prototype-ported */
 const React = window.React;
 const { useScrollTopOn, Badge, BottomSheet, Btn, Chip, EmptyState, Eyebrow, Icon, IconBtn, LB_DATA, OUTFITS, PullRefresh, Silhouette, Skeleton, Thumb, TopBar } = window;
@@ -126,14 +126,9 @@ function drawLookCutout(ctx, im, x, y, dw, dh) {
   ctx.drawImage(im, x, y, dw, dh);
 }
 
-function layerSafeCells(items) {
-  return editorialSlots(items);
-}
-
 /** 상의·아우터·하의·신발을 겹침 순서와 슬롯 중심에 배치한다. */
-function lookPlacement(items) {
+function lookPlacement(items, safeCells) {
   const owned = (items || []).filter(Boolean);
-  const safeCells = layerSafeCells(owned);
   if (safeCells) {
     return Object.fromEntries(owned.map((it, i) => {
       const cell = safeCells[it.id];
@@ -281,7 +276,7 @@ function lookRectInCell(it, im, cell, w, h, scale) {
   const vh = Math.max(1, visible.y1 - visible.y0);
   const cellW = ((cell.x1 - cell.x0) / 100) * w;
   const cellH = ((cell.y1 - cell.y0) / 100) * h;
-  const fit = Math.min((cellW * 0.9) / vw, (cellH * 0.9) / vh);
+  const fit = Math.min(cellW / vw, cellH / vh) * (cell.fill ?? 0.9);
   const s = fit;
   const cx = ((cell.x0 + cell.x1) / 200) * w;
   const cy = ((cell.y0 + cell.y1) / 200) * h;
@@ -290,7 +285,7 @@ function lookRectInCell(it, im, cell, w, h, scale) {
   return { im, x: cx - visibleCx * s, y: cy - visibleCy * s, dw: im.naturalWidth * s, dh: im.naturalHeight * s };
 }
 
-function flattenLookBoard(items, place, scale, ratio, fullResolution) {
+function flattenLookBoard(items, place, scale, ratio, fullResolution, space) {
   const w = fullResolution ? 1440 : 720;
   const h = Math.round(w / parseLookRatio(ratio));
   const canvas = document.createElement('canvas');
@@ -304,11 +299,15 @@ function flattenLookBoard(items, place, scale, ratio, fullResolution) {
     if (!fullResolution) return loadLookImage(it.thumb || it.img);
     return await loadLookImage(it.img) || (it.thumb && it.thumb !== it.img ? loadLookImage(it.thumb) : null);
   })).then((images) => {
-    const safeCells = layerSafeCells(items);
     const layered = items.map((it, i) => ({ it, im: images[i], z: (place[it.id] || LOOK_SPOT.top).z }))
       .filter((x) => x.im)
       .sort((a, b) => a.z - b.z);
     if (layered.length !== items.length) return '';
+    const ratios = Object.fromEntries(layered.map(({ it, im }) => {
+      const box = lookVisibleBox(im);
+      return [it.id, (box.y1 - box.y0) / Math.max(1, box.x1 - box.x0)];
+    }));
+    const safeCells = productSlots(items, space, ratios, w / h);
     const rects = layered.map(({ it, im }) => {
       const cell = safeCells && safeCells[it.id];
       if (cell) return lookRectInCell(it, im, cell, w, h, scale);
@@ -324,12 +323,11 @@ function flattenLookBoard(items, place, scale, ratio, fullResolution) {
       const y = cy - dh / 2;
       return { im, x, y, dw, dh };
     });
-    const drawn = rects;
-    drawn.forEach((r) => {
+    rects.forEach((r) => {
       drawLookCutout(ctx, r.im, r.x, r.y, r.dw, r.dh);
     });
     try {
-      return canvas.toDataURL('image/png');
+      return { url: canvas.toDataURL('image/png'), cells: safeCells };
     } catch (e) {
       return '';
     }
@@ -339,32 +337,48 @@ function flattenLookBoard(items, place, scale, ratio, fullResolution) {
 const LOOK_FLAT_CACHE = {};
 window.LOOK_IMAGE_MODES = window.LOOK_IMAGE_MODES || {};
 
-function LookComposite({ outfit, items, ratio = '4 / 5', bg = 'var(--thumb-bg)', scale = LOOK_SCALE, looking, lined, aiMark = 'full', copyButton = false, infoButton = false, infoRight = 8, infoSize = 28, infoBottom = 8, aiMarkSize, aiMarkInset = 8, fullResolution = false }) {
+function LookComposite({ outfit, items, ratio = '4 / 5', bg = 'var(--thumb-bg)', scale = LOOK_SCALE, looking, lined, aiMark = 'full', copyButton = false, infoButton = false, infoRight = 8, infoSize = 28, infoBottom = 8, aiMarkSize, aiMarkInset = 8, fullResolution = false, reserveActions = false }) {
   const cleanItems = (items || []).filter(Boolean);
   const shown = cleanItems.filter((it) => it.img);
-  const place = lookPlacement(shown);
-  const key = shown.map((it) => String(it.id) + ':' + (fullResolution ? it.img : it.thumb || it.img)).join('|') + '|flat19|' + ratio;
-  const [flat, setFlat] = useSc(fullResolution ? null : LOOK_FLAT_CACHE[key] || '');
+  const boardRef = React.useRef(null);
+  const [actionSpace, setActionSpace] = useSc(16);
+  const hasLook = !!outfit?.lookImg;
+  React.useLayoutEffect(() => {
+    const board = boardRef.current;
+    if (!reserveActions || hasLook || !board) return;
+    const measure = () => {
+      const h = board.clientHeight;
+      if (h) setActionSpace(Math.min(32, Math.ceil(100 * (infoBottom + infoSize + 3) / h)));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(board);
+    return () => observer.disconnect();
+  }, [reserveActions, hasLook, infoBottom, infoSize]);
+  const space = reserveActions ? actionSpace : 0;
+
+  const key = shown.map((it) => String(it.id) + ':' + it.category + ':' + (fullResolution ? it.img : it.thumb || it.img)).join('|') + '|flat19|' + ratio + '|' + space;
+  const [rendered, setRendered] = useSc(null);
+  const board = rendered?.key === key ? rendered.result : (!fullResolution && LOOK_FLAT_CACHE[key]);
+  const flat = board?.url;
+  const cells = board?.cells || productSlots(shown, space);
+  const place = lookPlacement(shown, cells);
   const [copyState, setCopyState] = useSc('');
   const [showInfo, setShowInfo] = useSc(false);
   const lookImg = outfit && outfit.lookImg;
   const copyTimer = React.useRef(0);
   useEc(() => {
-    if ((outfit && outfit.lookImg) || !shown.length) {
-      setFlat('');
-      return undefined;
-    }
-    if (!fullResolution && LOOK_FLAT_CACHE[key]) {
-      setFlat(LOOK_FLAT_CACHE[key]);
+    if (hasLook || !shown.length || (!fullResolution && LOOK_FLAT_CACHE[key])) {
+      setRendered(null);
       return undefined;
     }
     let dead = false;
-    flattenLookBoard(shown, place, scale, ratio, fullResolution).then((url) => {
-      if (url && !fullResolution) LOOK_FLAT_CACHE[key] = url;
-      if (!dead) setFlat(url);
+    flattenLookBoard(shown, place, scale, ratio, fullResolution, space).then((result) => {
+      if (result && !fullResolution) LOOK_FLAT_CACHE[key] = result;
+      if (!dead) setRendered({ key, result });
     });
     return () => { dead = true; };
-  }, [key, scale, ratio, fullResolution, !!(outfit && outfit.lookImg)]);
+  }, [key, scale, ratio, fullResolution, hasLook]);
 
   useEc(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   const copyImage = (event) => {
@@ -414,7 +428,7 @@ function LookComposite({ outfit, items, ratio = '4 / 5', bg = 'var(--thumb-bg)',
       {infoItems.map((item, index) => {
         const slot = lookImg
           ? { labelX: index % 2 === 0 ? 22 : 78, labelY: 20 + Math.floor(index / 2) * (60 / Math.max(1, Math.ceil(infoItems.length / 2) - 1)) }
-          : layerSafeCells(shown)[item.id];
+          : cells[item.id];
         return <div key={item.id} className="lb-look-info-label" style={{ left: slot.labelX + '%', top: `clamp(26px, ${slot.labelY}%, calc(100% - 26px))` }} title={`${item.brand || '브랜드 미등록'} · ${item.name} · ${outfitPrice(item.price)}`}>
           <strong>{item.brand || '브랜드 미등록'}</strong>
           <span>{item.name}</span>
@@ -462,9 +476,10 @@ function LookComposite({ outfit, items, ratio = '4 / 5', bg = 'var(--thumb-bg)',
     );
   }
   const pending = looking || !!(outfit && lookPendingStage(outfit));
-  const preparing = fullResolution && shown.length > 0 && flat === null;
+  const preparing = fullResolution && shown.length > 0 && rendered?.key !== key;
   return (
     <div
+      ref={boardRef}
       aria-busy={pending || preparing ? 'true' : undefined}
       aria-label={preparing ? '코디 이미지를 불러오는 중' : pending ? '코디 이미지를 만드는 중' : undefined}
       style={{
@@ -487,7 +502,7 @@ function LookComposite({ outfit, items, ratio = '4 / 5', bg = 'var(--thumb-bg)',
           <span style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: 18, textAlign: 'center', fontSize: 13 }}>코디 이미지를 불러오지 못했어요.</span>
       ) : shown.map((it) => {
         const at = place[it.id] || LOOK_SPOT.top;
-        const cell = layerSafeCells(shown)[it.id];
+        const cell = cells[it.id];
         const frame = {
           position: 'absolute', left: cell.x0 + '%', top: cell.y0 + '%', width: (cell.x1 - cell.x0) + '%', height: (cell.y1 - cell.y0) + '%', zIndex: at.z,
           display: 'flex', alignItems: 'center', justifyContent: 'center',

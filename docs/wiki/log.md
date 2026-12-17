@@ -1571,3 +1571,9 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 
 ## [2026-12-17] ingest | 개인화 잔머리 회색 번짐 보완
 [[model-look-realism-2026-10]]에 개인화 잔머리와 기본 모델 보존 검증을 기록했다. 근거는 `backend/app/look_hair.py:5`다.
+
+## [2026-12-17] fix | 수동 착장 생성 실패와 추천 카드 신발 가림
+[[ai-model-routing]]에 운영 `404c31f`의 FLUX 설정 누락과 오류 구분, 추천 카드 전용 상품 배치 검증을 기록했다. 근거는 `backend/app/main.py:5661`과 `frontend/src/look-layout.js:18`이다.
+
+## [2026-12-17] fix | 모자와 상의 정렬 및 아우터 겹침 해소
+[[ai-model-routing]]에 조합별 배치와 실제 크기 비교를 기록했다. `frontend/src/look-layout.js:49`와 `frontend/tests/look-flatlay.test.mjs:62` 참조.
