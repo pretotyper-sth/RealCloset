@@ -1580,3 +1580,9 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 
 ## [2026-12-17] fix | 개인화 얼굴 단독 참고와 기본 모델 공통 접지 그림자
 [[model-look-realism-2026-10]]에 전신 89% 유지와 포즈 전달 방식을 기록했다. 근거는 `backend/app/look_floor.py:5`와 `frontend/src/look-portrait.js:2`다.
+
+## [2026-12-17] fix | 어두운 신발 단독 상품컷의 가장자리 검수
+[[studio-cutout-fringe]]에 원본 혼합 픽셀 복원과 확대 후 미세한 점 제거를 기록했다. `backend/app/product_mask.py:280` 참조.
+
+## [2026-12-17] fix | 단독 상품컷의 경계 복원과 재등록 처리
+[[studio-cutout-fringe]]에 신발 승인본 대조와 의류·가방·모자의 적용 범위를 기록했다. 근거는 `backend/app/main.py:6642`와 `backend/tests/test_product_mask.py:424`다.

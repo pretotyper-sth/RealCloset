@@ -275,3 +275,42 @@ def extract(source, marked, magenta, *, footwear=False, garment=False, single=Fa
     buf = io.BytesIO()
     out.save(buf, format="PNG")
     return buf.getvalue()
+
+
+def refine_dark_edges(source, plate, cut):
+    """흰 배경의 어두운 단독 상품에서 외곽 혼합 픽셀만 원본 밝기로 복원한다."""
+    alpha = cut.getchannel("A")
+    solid = alpha.point(lambda a: 255 if a >= 128 else 0)
+    inner = solid.filter(ImageFilter.MinFilter(5))
+    rim = ImageChops.subtract(solid.filter(ImageFilter.MaxFilter(5)), inner)
+    # 흰 밑창, 밝은 갑피, 얇은 끈만 보이는 불확실한 윤곽은 기존 처리를 유지한다.
+    sample = ImageChops.subtract(inner, inner.filter(ImageFilter.MinFilter(3)))
+    hist = source.convert("L").histogram(sample)
+    if not sum(hist) or sum(hist[120:]) > sum(hist) * .01:
+        return
+    # 확실한 안쪽 원단의 가중 평균으로 JPEG 잡음과 기존 흰 판의 색 번짐을 차단한다.
+    blur = ImageFilter.GaussianBlur(2)
+    weight = inner.filter(blur).load()
+    colors = [ImageChops.multiply(channel, inner).filter(blur).load() for channel in source.split()]
+    src, bg, out = source.load(), plate.load(), cut.load()
+    matte = alpha.copy()
+    coverage = matte.load()
+    w = cut.width
+    for i, value in enumerate(rim.tobytes()):
+        if not value:
+            continue
+        x, y = i % w, i // w
+        n = weight[x, y]
+        if n < 6 or min(bg[x, y]) < 225:
+            continue
+        ink = tuple(min(255, round(channel[x, y] * 255 / n)) for channel in colors)
+        if max(ink) > 140:
+            continue
+        # 흰 판과 원단 사이 혼합비를 구한다. 불투명한 내부 무늬는 원본 그대로 둔다.
+        contrast = sum(bg[x, y]) - sum(ink)
+        ratio = (sum(bg[x, y]) - sum(src[x, y])) / contrast
+        coverage[x, y] = max(0, min(255, round((ratio - .045) * 255 / .91)))
+        if ratio < .96:
+            out[x, y] = (*ink, coverage[x, y])
+    # 확대 시 바깥쪽에 과장되는 1픽셀 계단만 줄인다.
+    cut.putalpha(Image.composite(matte.filter(ImageFilter.GaussianBlur(.52)), alpha, rim))

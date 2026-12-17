@@ -348,3 +348,108 @@ def test_shirt_matches_visible_color_without_changing_texture_or_button_alpha():
     assert not ImageChops.difference(result.getchannel('A'),cut.getchannel('A')).getbbox()
     assert [a-b for a,b in zip(result.getpixel((60,60)),result.getpixel((59,60)))] == [4,4,4,0]
     assert product_mask.match_shirt_color(png(cut), png(Image.new('RGB', (120,120), 'red'))) == png(cut)
+
+
+def test_dark_product_matte_recovers_mixed_pixels_without_lightening_the_mesh():
+    plate = Image.new("RGB", (160, 100), "white")
+    src = plate.copy()
+    src.paste((33, 33, 33), (20, 20, 140, 80))
+    src.paste((144, 144, 144), (19, 20, 20, 80))
+    src.paste((203, 205, 207), (52, 42, 56, 57))
+    cut = src.convert("RGBA")
+    mask = Image.new("L", src.size)
+    mask.paste(255, (20, 20, 140, 80))
+    cut.putalpha(mask)
+    product_mask.refine_dark_edges(src, plate, cut)
+    r, g, b, a = cut.getpixel((19, 50))
+    assert 110 < a < 150 and max(r, g, b) < 45
+    assert cut.getpixel((17, 50))[3] == 0
+    assert cut.getpixel((53, 54)) == (203, 205, 207, 255)
+
+
+def test_dark_shoe_matte_skips_contrast_soles():
+    plate = Image.new("RGB", (160, 100), "white")
+    cut = Image.new("RGBA", plate.size)
+    cut.paste((16, 21, 24, 255), (20, 20, 140, 69))
+    cut.paste((239, 238, 236, 255), (20, 69, 140, 80))
+    src = Image.composite(cut.convert("RGB"), plate, cut.getchannel("A"))
+    original = cut.tobytes()
+    product_mask.refine_dark_edges(src, plate, cut)
+    assert cut.tobytes() == original
+
+
+def test_studio_shoe_upscale_removes_faint_ringing_without_altering_opaque_detail():
+    from collections import deque
+    from PIL import ImageFilter
+    source = Path(__file__).parents[1].joinpath("app/main.py").read_text()
+    functions = {"normalize_product_canvas", "_bleed_edge_colors"}
+    nodes = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name in functions]
+    ns = dict(Image=Image, io=io, ImageChops=ImageChops, ImageFilter=ImageFilter, deque=deque,
+              _BLEED_DEPTH=8, _CATEGORY_FILL={"shoes": .62}, _CANVAS_SIZE=512)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "<canvas>", "exec"), ns)
+    im = Image.new("RGBA", (144, 100))
+    ImageDraw.Draw(im).ellipse((20, 15, 124, 90), fill=(22, 25, 27, 255))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    def upscale(studio):
+        return Image.open(io.BytesIO(ns["normalize_product_canvas"](buf.getvalue(), "shoes", trim_ringing=studio)))
+    old, new = upscale(False), upscale(True)
+    assert new.size == (512, 512)
+    assert sum(old.getchannel("A").histogram()[1:10]) > 0
+    assert sum(new.getchannel("A").histogram()[1:10]) == 0
+    assert old.getpixel((256, 256)) == new.getpixel((256, 256)) == (22, 25, 27, 255)
+
+
+@pytest.fixture(scope="module")
+def studio_edges():
+    from collections import deque
+    from PIL import ImageFilter
+
+    source = Path(__file__).parents[1].joinpath("app/main.py").read_text()
+    functions = {"_refresh_studio_edges", "_category_key", "studio_product_cutout", "_studio_cutout_from_image",
+                 "_absorb_plate_fringe", "_border_bg_stats", "_estimate_plate", "_fill_enclosed_bg",
+                 "_is_plate_fringe", "_repair_rim_colors"}
+    constants = {"_ALPHA_SMOOTH_STRONG", "_STUDIO_EDGE_CATEGORIES", "_STUDIO_EDGE_REV",
+                 "_FRINGE_MAX_STEPS", "_RIM_DEPTH", "CATEGORY_KO", "CATEGORY_EN", "_LEGACY_CATEGORY_KO"}
+    nodes = [n for n in ast.parse(source).body if
+             (isinstance(n, ast.FunctionDef) and n.name in functions) or
+             (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in constants)]
+    ns = dict(Image=Image, ImageChops=ImageChops, ImageFilter=ImageFilter, deque=deque,
+              io=io, product_mask=product_mask, Any=Any)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "<studio-edges>", "exec"), ns)
+    return ns
+
+
+@pytest.mark.parametrize("category", ["top", "bottom", "outer", "skirt", "dress", "bag", "hat", "shoes", "신발"])
+def test_dark_product_edges_use_source_coverage(studio_edges, category):
+    im = Image.new("RGBA", (160, 160), "white")
+    im.paste((25, 25, 25, 255), (25, 25, 135, 135))
+    im.paste((140, 140, 140, 255), (24, 25, 25, 135))
+    im.paste((204, 199, 195, 255), (66, 70, 76, 80))
+    cut = studio_edges["studio_product_cutout"]("", image=im, category=category)
+    out = Image.open(io.BytesIO(cut))
+    alpha = out.getchannel("A")
+    y = out.height // 2
+    mixed = [x for x in range(out.width // 2) if 95 < alpha.getpixel((x, y)) < 165]
+    assert len(mixed) == 1
+    assert max(out.getpixel((mixed[0], y))[:3]) < 50
+    assert out.getpixel((out.width // 2 - 9, y - 5)) == (204, 199, 195, 255)
+
+
+def test_refresh_only_reuses_local_older_single_product_extraction(studio_edges, monkeypatch):
+    triage = Mock(return_value={"studio": b"local"})
+    resolve = Mock(return_value=b"clean")
+    monkeypatch.setitem(studio_edges, "_fast_extract_triage", triage)
+    monkeypatch.setitem(studio_edges, "resolve_product_image", resolve)
+    refresh = studio_edges["_refresh_studio_edges"]
+    previous = {"extract_mode": "studio_cutout"}
+    product = {"category": "shoes", "shot": "product"}
+    for updates in [{"category": "misc"}, {"shot": "worn"}, {"extract_hint": "detail"}, {"other_items": ["hat"]}]:
+        assert refresh("u", "p", {**product, **updates}, previous) is None
+    assert refresh("u", "p", product, {**previous, "studio_edge_rev": studio_edges["_STUDIO_EDGE_REV"]}) is None
+    assert refresh("u", "p", product, {"extract_mode": "source_alpha"}) is None
+    triage.assert_not_called()
+    assert refresh("u", "p", product, previous) == b"clean"
+    triage.return_value = {"studio": None}
+    assert refresh("u", "p", product, previous) is None
+    resolve.assert_called_once_with("u", "p", product, {"studio": b"local"})

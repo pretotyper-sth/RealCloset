@@ -1579,7 +1579,7 @@ _CATEGORY_FILL = {
 }
 
 
-def normalize_product_canvas(png_bytes: bytes, category: str | None) -> bytes:
+def normalize_product_canvas(png_bytes: bytes, category: str | None, *, trim_ringing: bool = False) -> bytes:
     """추출 컷을 알파 bbox로 트리밍한 뒤 카테고리 비율로 정사각 캔버스에 중앙 배치.
 
     AI가 작게 그려준 컷은 확대(LANCZOS)까지 해서 채우므로, 어떤 추출 경로를
@@ -1605,6 +1605,9 @@ def normalize_product_canvas(png_bytes: bytes, category: str | None) -> bytes:
         scale = target / max(w, h)
         nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
         img = img.resize((nw, nh), Image.LANCZOS)
+        if trim_ringing and scale > 1:
+            # 확대 보간 뒤 투명부에 남은 약한 링잉만 정리한다. 본체 색과 윤곽은 유지한다.
+            img.paste((0, 0, 0, 0), mask=img.getchannel("A").point(lambda a: 255 if a < 10 else 0))
         canvas = Image.new("RGBA", (_CANVAS_SIZE, _CANVAS_SIZE), (0, 0, 0, 0))
         # 마스크를 주면 안 된다: PIL의 masked paste는 RGB와 알파를 캔버스(투명 검정)와
         # 섞어서, 반투명 가장자리 RGB를 검정 쪽으로 끌어내리고 알파는 a²/255로 만든다.
@@ -1727,6 +1730,9 @@ _ALPHA_SMOOTH_STRONG = frozenset({"top", "outer", "dress", "bottom", "skirt"})
 # 가방·신발·모자는 옷보다 윤곽이 작고 곡선이 많아 계단이 더 눈에 띈다. 옷만큼 뭉개면
 # 버클·끈 같은 얇은 디테일이 뭉치므로 중간 세기로 둔다.
 _ALPHA_SMOOTH_MID = frozenset({"shoes", "bag", "hat", "misc", "accessory"})
+# 안경 등 가는 소품은 기존 렌즈와 그림자 처리를 유지한다.
+_STUDIO_EDGE_CATEGORIES = _ALPHA_SMOOTH_STRONG | {"shoes", "bag", "hat"}
+_STUDIO_EDGE_REV = 1
 
 
 def _polish_cutout_alpha(png_bytes: bytes, category: str | None = None) -> bytes:
@@ -2208,12 +2214,17 @@ def studio_product_cutout(path: str, *, image: Image.Image | None = None, catego
         img = image if image is not None else _open_source_image(path)
     except OSError:
         return None
-    return _studio_cutout_from_image(img, light_on_gray=True, trousers=category == "bottom")
+    cat = _category_key(category)
+    return _studio_cutout_from_image(
+        img, light_on_gray=True, trousers=cat == "bottom",
+        refine_edges=cat in _STUDIO_EDGE_CATEGORIES,
+    )
 
 
 def _studio_cutout_from_image(
     img: Image.Image, tol_boost: int = 0, *, light_on_gray: bool = False, trousers: bool = False,
     preserve_print: bool = False, open_frame: bool = False, generated: bool = False, light_shoes: bool = False,
+    refine_edges: bool = False,
 ) -> bytes | None:
     """studio_product_cutout의 본체. 이미 열려 있는(그리고 레터박스를 걷어낸) 이미지용.
 
@@ -2459,6 +2470,8 @@ def _studio_cutout_from_image(
     blur_rim = [(i % w, i // w) for i, v in enumerate(rim_bytes) if v]
     if blur_rim:
         _repair_rim_colors(px, blur_rim, w, h)
+    if refine_edges and center_sep >= 120 and min(_bg) >= 225:
+        product_mask.refine_dark_edges(rgb, bgmap, img)
     bbox = img.getchannel("A").getbbox() or bbox
     pad = round(0.04 * max(w, h))
     img = img.crop((
@@ -2848,10 +2861,15 @@ def resolve_product_image(
             if report:
                 report("polish")
             category = meta.get("category")
-            studio_garment = meta.get("_extract_mode") == "studio_cutout" and category in _ALPHA_SMOOTH_STRONG
+            studio = meta.get("_extract_mode") == "studio_cutout"
+            if studio:
+                category = _category_key(category)
+            studio_garment = studio and category in _ALPHA_SMOOTH_STRONG
             if studio_garment:
                 product = _polish_cutout_alpha(product, category)
-            normalized = normalize_product_canvas(product, category)
+            # 의류는 아래의 기존 알파 보정에서 확대 시의 잔점을 정리한다.
+            trim = studio and not studio_garment and category in _STUDIO_EDGE_CATEGORIES
+            normalized = normalize_product_canvas(product, category, trim_ringing=trim)
             if studio_garment:
                 normalized = _polish_cutout_alpha(normalized, category)
             return normalized
@@ -6608,6 +6626,7 @@ def _find_cached_extraction(user_id: str, source_hash: str, hint: str) -> dict[s
                     "extract_hint": hint[:200],
                 },
             )
+            .order("created_at", desc=True)
             .limit(1)
             .execute()
             .data
@@ -6618,6 +6637,20 @@ def _find_cached_extraction(user_id: str, source_hash: str, hint: str) -> dict[s
     except Exception as exc:  # noqa: BLE001
         print(f"[extract] cache lookup skipped: {exc}", flush=True)
         return None
+
+
+def _refresh_studio_edges(user_id, path, meta, previous):
+    """같은 상품 재등록 시 기존 분류를 재사용하고 이전 단독 상품컷만 로컬에서 갱신한다."""
+    if (previous.get("studio_edge_rev") == _STUDIO_EDGE_REV
+            or previous.get("extract_mode") not in {"studio_cutout", "cache"}
+            or (meta.get("shot") or "product") != "product"
+            or meta.get("extract_hint") or meta.get("other_items")
+            or _category_key(meta.get("category")) not in _STUDIO_EDGE_CATEGORIES):
+        return None
+    triage = _fast_extract_triage(path, "", meta["category"])
+    if not triage.get("studio") or triage.get("transparent"):
+        return None
+    return resolve_product_image(user_id, path, meta, triage)
 
 
 def _store_uploaded_item(
@@ -6671,7 +6704,11 @@ def _store_uploaded_item(
             classify_ms = 0
             extract_ms = 0
             triage: dict[str, Any] = {}
-            product_bytes = None
+            extract_started = time.perf_counter()
+            product_bytes = _refresh_studio_edges(user_id, tmp_path, meta, cached_meta)
+            if product_bytes:
+                extract_ms = int((time.perf_counter() - extract_started) * 1000)
+                cached = None
             thumb_url = ""
         else:
             thumb_url = ""
@@ -6728,6 +6765,7 @@ def _store_uploaded_item(
             "img_fp": _image_fingerprint(raw),
             "thumb_url": thumb_url if (not cached and product_bytes) else (cached_meta.get("thumb_url") if cached else ""),
             "extract_profile": _EXTRACTION_PROFILE,
+            "studio_edge_rev": _STUDIO_EDGE_REV,
             "extraction_timing": {
                 "classify_ms": classify_ms,
                 "extract_ms": extract_ms,
@@ -7907,6 +7945,7 @@ def live_reextract_item(item_id: str, user: UserContext = Depends(current_user))
                 raise HTTPException(status_code=502, detail="옷만 오려내지 못했어요. 잠시 후 다시 시도해 주세요.")
             new_path, image_url, meta["thumb_url"] = save_product_image_set(uid, product_bytes)
             meta["extract_profile"] = _EXTRACTION_PROFILE
+            meta["studio_edge_rev"] = _STUDIO_EDGE_REV
             meta["extract_mode"] = gen_meta.get("_extract_mode")
             meta["extract_policy"] = gen_meta.get("_extract_policy")
             meta["bg_norm"] = _BG_NORM_VERSION
@@ -8036,7 +8075,8 @@ async def live_replace_image(
                 source_hash=hashlib.sha256(raw_bytes).hexdigest(), img_fp=_image_fingerprint(raw_bytes),
                 shot=gen_meta["shot"], style=gen_meta["style"],
                 other_items=gen_meta["other_items"], extract_hint=hint[:200],
-                extract_profile=_EXTRACTION_PROFILE, extract_mode=gen_meta.get("_extract_mode"),
+                extract_profile=_EXTRACTION_PROFILE, studio_edge_rev=_STUDIO_EDGE_REV,
+                extract_mode=gen_meta.get("_extract_mode"),
                 extract_policy=gen_meta.get("_extract_policy"),
             )
             spend_credits(uid, "replace_image", {"item_id": item_id, "commit": commit})
