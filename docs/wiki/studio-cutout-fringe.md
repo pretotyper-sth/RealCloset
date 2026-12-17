@@ -1,5 +1,21 @@
 # studio-cutout-fringe
 
+## 2026-12-17 슬릿 원피스도 FLUX로 확정
+
+사용자 선택에 따라 슬릿 원피스의 Google Lite 예외를 제거했다. 기존 FLUX 검수에서 사용한 트임의 방향·높이, 삼각형 틈과 셔링 보존 지시를 복원했다. 두 키가 모두 있는 조건에서 FLUX 한 번만 호출하는지 테스트했다. 같은 FLUX 응답 재처리 결과는 승인된 PNG와 바이트까지 같았다. 이전 검수의 흰 틈은 선택된 샘플의 일부다. 근거는 `backend/app/worn_product.py:68`, `backend/app/main.py:2571`, `backend/tests/test_product_mask.py:296`이다.
+
+## 2026-12-17 무지 셔츠 FLUX 색 보정·안경 그림자 보존
+
+착장 속 무지 셔츠는 FLUX로 복귀했다. 입력 착장의 유사한 색에서 중간색을 추정하고 양쪽 배경의 색 편향이 비슷할 때만 조명색을 보정한다. 원본 대조용 상품컷의 중앙 RGB 중앙값은 158·176·204다. 동일 FLUX 응답의 176·182·203이 161·173·202로 바뀌었다. 안경은 흰 배경과 테 근처의 희미한 그림자를 구분한다. 슬릿 원피스는 FLUX 시험에서 틈에 흰 판이 남아 기존 Lite를 유지한다. 근거는 `backend/app/product_mask.py:8`, `backend/app/product_mask.py:58`, `backend/app/worn_product.py:51`이다.
+
+## 2026-12-17 블루 셔츠와 원피스, 안경과 밑창
+
+착장 01에서 FLUX 무지 지시로 가로줄은 사라졌다. 동일 착장만 입력한 두 결과 중 Lite가 대조용 원본의 푸른색과 여밈에 가까웠다. 05는 Lite가 트임을 살렸으며 이를 입력한 FLUX 착장에서도 위치를 확인했다. 착장 속 무지 셔츠와 이름·추출 지시에 트임이 명시된 원피스에 Lite를 쓴다. 단독 상품은 원본 보존을 유지한다. 일반 착장과 추천 신발의 생성은 FLUX다.
+
+09의 흰 판 위 어두운 안경은 흰 배경을 제거하며 가는 테의 경계색을 복원한다. 13의 밝은 신발은 국소 명암과 외부 배경 연결 여부로 밑창 패임을 줄였다. 이 두 건은 기존 응답을 다시 처리해 비교했다.
+
+근거는 `backend/app/product_mask.py:7`, `backend/app/product_mask.py:28`, `backend/app/worn_product.py:40`, `backend/app/main.py:2560`, `backend/app/main.py:9427`이다.
+
 스튜디오 상품컷은 AI로 다시 그리지 않고 배경만 지운다. 어두운 옷은 JPEG 링잉이 판색 혼합대로 남아 흰 톱니 테두리가 됐다.
 
 2026-08-23 수정: 고대비 옷은 침식을 약하게 하고(`MinFilter(3)`), 실루엣의 판색 혼합대를 배경으로 흡수하며, 소매 틈 같은 판 섬을 구멍으로 채운다. 안쪽 라벨은 판보다 밝아서 남긴다. (`backend/app/main.py` `_absorb_plate_fringe`, `_fill_enclosed_bg`, `_studio_cutout_from_image`)
@@ -67,3 +83,9 @@ AI 착장 사진 네 장에 상품명·색상·분류를 지정해 FLUX 네 건�
 세로 사진에서 신발을 지정하면 축소 전 하단 중앙을 잘라 전체 사진과 한 번의 분류 요청으로 보낸다. 첫 장으로 촬영 형태를 판별한다. 두 장에서 보이는 갑피·여밈·배색·선 개수와 가림 여부를 함께 판단한다. FLUX에는 기존처럼 전신 한 장과 분류한 특징을 전달한다. 원본 상품 사진은 비교용이다. 별도 생성 단계는 없다. 이미 저장된 결과와 캐시를 일괄 갱신하지 않는다. 근거는 `backend/app/main.py:683`, `backend/app/main.py:1450`, `backend/app/shoe_completion.py:22`, `backend/app/shoe_completion.py:30`이다.
 
 네 명 모두 ‘신발’만 입력했다. 로컬 분류는 이전과 같이 Gemini Flash를 대신 썼다. 여성 02의 가림 판정 재시도까지 분류 5회였다. 여성 02와 남성 01만 FLUX를 한 번씩 호출했다. 총 1.8크레딧이며 분류 비용은 별도다. 여성 02의 세 줄은 어두운 색으로 생성됐다. 남성 01은 목 높이 가림을 감지했다. 높이는 추정한 결과이며 여밈과 굽은 원본과 다르다. 여성 01은 기존 전신 결과, 남성 02는 이전 확대 분류 결과를 비교판에 재사용했다. 로컬 비교판은 `../REALCLOSET-shoe-joint/all.png`다. 회귀 검사는 `backend/tests/test_product_mask.py:209`, `backend/tests/test_product_mask.py:232`, `backend/tests/test_product_mask.py:240`에서 한다.
+
+## 2026-12-17 FLUX 상품 13건 신규 호출 검수
+
+8bda9f1 이후 착장 9종(상의·하의·아우터·스커트·원피스·신발·가방·모자·안경), 추출 대상을 명시한 단독 의류와 운동화, 사진 없는 추천 하의와 신발을 검수했다. 기존 착장과 앱 예시 사진은 입력으로만 사용했다. 분류는 검수용 Gemini Flash 11회, 이미지 요청은 FLUX Klein 13회다. 서로 다른 작업 ID와 공급자 응답의 합계 11.6크레딧을 확인했다. 새 FLUX 응답을 후처리할 때 추가로 생성하지 않았다. 산출물은 로컬 `../REALCLOSET-FLUX-fresh/index.html`, `report.json`이다.
+
+단독 상품은 지정된 영역이 원래 투명 경계와 일치하면 기존 알파를 살린다. 옷 안의 작은 라벨 누락은 복구한다. 안경은 투명 렌즈를 고려하고 생성한 회색 배경은 각 변을 따라 명도 변화를 판단한다. 추천 상품 9종에 BFL 설정 시 FLUX를 쓴다. 추천 하의·신발 외의 추천 분류는 이번에 모의 호출로 확인했다. 셔츠의 가는 체크, 데님 워싱 강도, 가방 스트랩처럼 착장에 없는 디테일을 추가한 경우가 있었다. 근거는 `backend/app/product_mask.py:131`, `backend/app/main.py:2199`, `backend/app/main.py:2650`, `backend/app/flux_looks.py:79`, `backend/tests/test_flux_looks.py:120`이다.

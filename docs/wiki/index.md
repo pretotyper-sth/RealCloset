@@ -16,8 +16,8 @@ link with `[[page-name]]` · append every operation to [log.md](log.md).
 - [feed-search-hashtags](feed-search-hashtags.md) — 별도 해시태그만 검색·본문 #태그 일반 텍스트/빈 게시 차단·계정/태그 자동완성·태그별 그리드·기기 최근 검색/해시태그 영역 간격·모바일16px 여백/제목 스타일·공개 검색 인덱스/24개 커서·이미지 파일 분리/중복 제거·무료 DB 운영 범위
 - [closet-background-studio](closet-background-studio.md) — 로컬 구매내역 자동 추출·옷장 저장/앱 종료 후 지속·재시작 복귀, 오늘 코디의 캐릭터 착장 탐색·룩북 저장·피드 편집 연결·공통 앱 레이아웃/버튼·묶음 드롭 생성/남녀 기본 캐릭터·선택 개인화·4:5 단일 배경·공통 닫기 버튼·기본 캐릭터 유지 피드백·PC 묶음 이미지 끌기·모바일 선택 드래그/스크롤 분리·만들기 재료/옷장 혼합 착장·캐릭터 공통 확대 보기·추천 화면 하단 pill 플로팅 진입·고른 코디 PC 모달/확대 뷰어 크기·배경 일치·모자 포함 플랫레이 여백
 - [item-outfit-menu](item-outfit-menu.md) — 아이템 메뉴 자연 높이·서버 실제 수량에 맞는 스켈레톤·착장 우선 생성·성별 고정·직접 코디 버튼·불가능한 선택 안내·결과 재개·룩북 저장·DEV 추천 개수 통일/프로필별 선택 캐시/다시 보지 않기 생성 안내
-- [model-look-realism-2026-10](model-look-realism-2026-10.md) — 기본 4인 설정 고정·상품 13개 비교·우하단 RealCloset 로고 확정·남성 02 Lite 기준 확정·원단 복원 전후 3회 비교·워싱과 신발 재검증·FLUX 의상 교체 3건·정면 80%와 동작별 포즈·대표 모델 4명 회색 PNG·웨이브 흑발 m2·해시 검증·FLUX 고정·4인 12상품 비교·01 회색 배경 실험·남성 02 셔츠와 목 뒤 손 포즈 실험·포즈 비교·무신사 AI 코디 35장 중 31장 순환·손 겹침 포즈 제외·남성 목록 오분류 제거, 기존 GPT 실험, 전신 80%·위아래 여백, 실제 서비스 생성 확인·승인한 웜 그레이지 A 배경·고른 확산광·직접 4:5 생성
-- [tryon-mask-boundaries](tryon-mask-boundaries.md) — 승인 체크포인트 보호. 9/24 명시 요청으로 tryon22·캐시 PNG 재검증·부분 투명화 거부·정면 자세 강화; 영상 cover·PNG contain 유지
+- [model-look-realism-2026-10](model-look-realism-2026-10.md) — 데님 착장 Lite 고정·긴바지 핏 적용 · 데님 세 코디 Lite 대조·남성 02 핏 · 남성 02 데님 네 색상 비교 · 데님과 모자 대조 검수 · 다섯 품목 FLUX 검증과 Gemini 분류·추천 · 기본 4인 설정 고정·상품 13개 비교·우하단 RealCloset 로고 확정·남성 02 Lite 기준 확정·원단 복원 전후 3회 비교·워싱과 신발 재검증·FLUX 의상 교체 3건·정면 80%와 동작별 포즈·대표 모델 4명 회색 PNG·웨이브 흑발 m2·해시 검증·FLUX 고정·4인 12상품 비교·01 회색 배경 실험·남성 02 셔츠와 목 뒤 손 포즈 실험·포즈 비교·무신사 AI 코디 35장 중 31장 순환·손 겹침 포즈 제외·남성 목록 오분류 제거, 기존 GPT 실험, 전신 80%·위아래 여백, 실제 서비스 생성 확인·승인한 웜 그레이지 A 배경·고른 확산광·직접 4:5 생성
+- [tryon-mask-boundaries](tryon-mask-boundaries.md) — 흰색 합성 목선·옆구리 경계색 복원 · 승인 체크포인트 보호. 9/24 명시 요청으로 tryon22·캐시 PNG 재검증·부분 투명화 거부·정면 자세 강화; 영상 cover·PNG contain 유지
 - [image-viewer-gestures](image-viewer-gestures.md) — 이미지 크게 보기는 핀치·더블탭·휠. lookImg는 4:5 스테이지에 cover
 - [look-img-flex-min](look-img-flex-min.md) — 착장 img는 절대배치. 4:5 cover, 머리 쪽(center top). 좌우를 키워 자르지 않는다
 - [lookbook-card](lookbook-card.md) — 룩북은 캐시 먼저. `saved=1`은 착장 URL만 있으면 옷장 join 없음. 목록은 GPT 아님
@@ -41,14 +41,14 @@ link with `[[page-name]]` · append every operation to [log.md](log.md).
 - [mobile-page-zoom](mobile-page-zoom.md) — iOS는 13px 검색창 포커스로 페이지를 확대하고 기억한다. 모바일 input 16px, 검색 힌트만 13.5px
 - [profile-avatar](profile-avatar.md) — 프사는 스토리지 URL을 계정 prefs에 붙인다. data URL은 기기에만 남아 모바일에 안 보였다·피드 공개 사진은 별도 feedAvatar/기본 빈 이미지/공개 프로필에서 선택
 - [profile-height-weight](profile-height-weight.md) — 키·몸무게는 표시/입력 행을 나눔. 성별은 가입·계정 설정 필수. 남성은 원피스·스커트 카테고리 숨김. 조합 추천은 미사용·개인화 착장은 수치 기반 체형 반영
-- [personal-model-look](personal-model-look.md) — 개인화 공통 로고·회색 배경·상하 여백 보정 결과·FLUX 개인화 로컬 비교 8장·개인화 기본 off·계정별 사진/수치 저장. 얼굴 정체성 유지·수치 기반 몸 재구성·전신 참조의 체형 복사 방지·설정별 복원·personal-body2 캐시
+- [personal-model-look](personal-model-look.md) — 동일 합성 인물 158cm 체형 대조 · 개인화 공통 로고·회색 배경·상하 여백 보정 결과·FLUX 개인화 로컬 비교 8장·개인화 기본 off·계정별 사진/수치 저장. 얼굴 정체성 유지·수치 기반 몸 재구성·전신 참조의 체형 복사 방지·설정별 복원·personal-body2 캐시
 - [mood-groups](mood-groups.md) — 승인한 무드 18개 로컬·라이브 적용(`efd5831`)·최적화 유지, 스포티 기존 의상에 새 톤·클래식 트위드 조합. 생성 레퍼런스 별도 사용
 - [order-import-webview](order-import-webview.md) — 구매내역: 실제 확장은 Chrome 팝업, 샘플은 추가 시트 2열 가상 Chrome. 썸네일 직접 등록·탭 이동 후 유지·선택 후 공용 상세입력. 모바일은 PC 안내
 - [store-request-survey](store-request-survey.md) — 지원하지 않는 쇼핑몰은 추가 요청 칩 → 이름·주소 입력 → 단일 CTA로 저장하고, 사용자별 중복을 막아 관리자 API가 집계한다
 - [add-item-bulk](add-item-bulk.md) — 정보·owned 상태 단일 저장 요청으로 담고 완료 지연 감소. URL은 최대 20개(추가 시 아래로 스크롤·초과 붙여넣기 안내). +로 칸을 늘림(박스 안 스크롤). 바로 보기·구매내역 박스는 힌트 칸까지(212px)라 탭 높이가 같다. 「담고 완료」는 상세 입력 아래, 정보·owned 상태 단일 저장 요청/서버 저장 중 회전 표시. 직접 입력은 기존 최근 태그와 일치해도 열린 채 유지하고 중복 추가하지 않는다. 여러 URL의 같은 호스트 브랜드 자동 채움·구매처 즉시 최근 태그·서버 저장 확인 후 완료. 구매내역은 칩 선택 후 CTA([[order-import-webview]])
 - [item-optional-fields](item-optional-fields.md) — 추가·상세 선택 입력 순서: 계절 → 가격 → 재질 → 구매처 → 메모. 옷 공개 옵션은 등록·상세 메모 바로 아래에서 수정. 가격 입력은 숫자만 허용·기존 숫자 가격은 천 단위 쉼표 표시. URL이면 가격·재질도 HTML에서 채움
 - [url-import-fetch](url-import-fetch.md) — URL 등록은 상품컷·브랜드·가격·재질을 페이지에서 읽는다. robots 메타를 차단으로 오인하지 않음
-- [studio-cutout-fringe](studio-cutout-fringe.md) — 신발 요청 시 전신과 하단 확대 동시 분석. 기존 4종 자동 분류와 비교. 추출 v19는 착장 속 신발을 한 켤레의 상품컷으로 재구성한다. 단독 상품은 원본 유지, 착장 의류는 정면 복원. FLUX 추천 상의와 아우터·회색 판과 바지 틈 보정. 어두운 상품컷의 흰 테두리와 저해상도 계단 감소. 상품컷은 side여도 누끼
+- [studio-cutout-fringe](studio-cutout-fringe.md) — 슬릿 원피스도 FLUX로 확정 · 무지 셔츠 FLUX 색 보정·안경 그림자 보존 · FLUX 13장 신규 검수와 라벨·밑창·안경 렌즈 보정. 신발 요청 시 전신과 하단 확대 동시 분석. 기존 4종 자동 분류와 비교. 추출 v19는 착장 속 신발을 한 켤레의 상품컷으로 재구성한다. 단독 상품은 원본 유지, 착장 의류는 정면 복원. FLUX 추천 상의와 아우터·회색 판과 바지 틈 보정. 어두운 상품컷의 흰 테두리와 저해상도 계단 감소. 상품컷은 side여도 누끼
 - [stacked-product-hero](stacked-product-hero.md) — 세로·가로로 붙은 상세컷은 대표 정면 상품컷 한 칸만 선택, 소매 틈·신발 한 쌍 보호
 
 ## Decisions

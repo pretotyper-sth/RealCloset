@@ -228,6 +228,23 @@ class TryOnAssetTest(unittest.TestCase):
                 self.assertEqual(top.getpixel((25, 65))[3], 255)
                 self.assertEqual(top.getpixel((60, 40))[3], 255)
 
+    def test_black_fringes_are_reduced_without_expanding_the_camera_hole(self):
+        im = Image.open(io.BytesIO(neutral_body())).convert("RGB")
+        ImageDraw.Draw(im).line((53, 49, 66, 49), fill=(49, 40, 31))
+        out = io.BytesIO()
+        im.save(out, format="PNG")
+        assets = self.ns["_tryon_make_assets"](out.getvalue())
+        top = Image.open(io.BytesIO(assets["top"]))
+        full = Image.open(io.BytesIO(assets["full"]))
+        expected = self.ns["_tryon_soft_hole"](self.ns["_tryon_garment_mask"](im, "top"))
+        self.assertEqual(top.getchannel("A").tobytes(), ImageChops.invert(expected).tobytes())
+        self.assertEqual(top.getpixel((60,49))[3], 255)
+        self.assertGreater(top.getpixel((60,49))[0], 100)
+        self.assertEqual(top.getpixel((60,49)), full.getpixel((60,49)))
+        self.assertEqual(im.getpixel((60,39)), top.getpixel((60,39))[:3])
+        self.assertEqual(im.tobytes(), Image.open(io.BytesIO(assets["body"])).convert("RGB").tobytes())
+        self.assertTrue(self.ns["_tryon_assets_valid"](assets))
+
     def test_gradient_background_and_highlighted_skin_stay_completely_opaque(self):
         im = Image.open(io.BytesIO(neutral_body())).convert("RGB")
         expected = im.copy()

@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 
 PRICE_REV = "openai-standard-2026-10-14"
 PRICES = {
+    "gemini-3.1-flash-lite": {"text_in": .25, "image_in": .25, "out": 1.50, "text_cached": .025, "image_cached": .025},
     "gpt-image-1": {"text_in": 5, "image_in": 10, "out": 40, "text_cached": 1.25, "image_cached": 2.5},
     "gpt-image-2": {"text_in": 5, "image_in": 8, "out": 30, "text_cached": 5, "image_cached": 8},
     "gpt-image-2.5-flare": {"text_in": 5, "image_in": 8, "out": 30, "text_cached": 5, "image_cached": 8},
@@ -198,11 +199,14 @@ def call_ai(user_id, feature, call, *args, metadata=None, provider="openai", led
         ledger.save(row)
         raise
     raw = usage_json(getattr(result, "usage", None) or getattr(result, "usage_metadata", None))
-    tokens = tokens_from_usage(raw) if provider == "openai" else None
+    gemini_text = provider == "google" and model.startswith("gemini-") and not model.endswith("-image")
+    tokens = tokens_from_usage(raw) if provider == "openai" or gemini_text else None
     if model.startswith("gpt-image-") and not (isinstance(raw, dict) and
             (raw.get("input_tokens_details") or {}).get("image_tokens") is not None):
         tokens = None
-    cost = estimate_cost(model, tokens) if provider == "openai" else None
+    cost = estimate_cost(model, tokens) if provider == "openai" or gemini_text else None
+    if gemini_text:
+        meta.update(price_revision="google-standard-2026-12-17", billing_basis="public_standard_estimate")
     meta.update(status="success", raw_usage=raw, tokens=tokens, cost_usd=cost,
                 cost_status="estimated" if cost is not None else "unknown",
                 request_id=getattr(result, "_request_id", None), response_id=getattr(result, "id", None),

@@ -1529,3 +1529,24 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 
 ## [2026-12-17] ingest | 착장 전신과 신발 확대 동시 분석
 [studio-cutout-fringe](studio-cutout-fringe.md)에 두 이미지를 한 요청으로 분류한 결과와 문제 사례 2건의 FLUX 비교를 기록했다. 근거는 `backend/app/main.py:683`과 `backend/app/shoe_completion.py:30`이다.
+
+## [2026-12-17] ingest | FLUX 상품 13건 신규 검수
+[studio-cutout-fringe](studio-cutout-fringe.md)에 8bda9f1 이후 추출 결과와 추천 상품 적용 범위를 기록했다. 근거는 `backend/app/product_mask.py:131`, `backend/app/main.py:9339`다.
+
+## [2026-12-17] ingest | 착장·추출·바로 보기 모델 비교
+[tryon-mask-boundaries](tryon-mask-boundaries.md) · [studio-cutout-fringe](studio-cutout-fringe.md) · [personal-model-look](personal-model-look.md) · [model-look-realism-2026-10](model-look-realism-2026-10.md)에 합성 프로필 검수와 기능별 공급자 선택을 기록했다. 근거는 `backend/app/main.py:2560`, `backend/app/main.py:5552`, `backend/app/main.py:8791`이다.
+
+## [2026-12-17] ingest | 흰색 합성, 무지 셔츠, 체형과 Gemini 실호출
+[tryon-mask-boundaries](tryon-mask-boundaries.md) · [studio-cutout-fringe](studio-cutout-fringe.md) · [personal-model-look](personal-model-look.md) · [model-look-realism-2026-10](model-look-realism-2026-10.md)에 후속 결과를 기록했다. 근거는 `backend/app/main.py:143`, `backend/app/product_mask.py:8`, `backend/app/main.py:8452`이다.
+
+## [2026-12-17] ingest | 슬릿 원피스 FLUX 확정과 모자 대조
+[studio-cutout-fringe](studio-cutout-fringe.md)와 [model-look-realism-2026-10](model-look-realism-2026-10.md)에 선택 결과와 코디 조합의 범위를 기록했다. 근거는 `backend/app/main.py:2571`, `backend/app/main.py:5565`, `backend/app/main.py:9806`이다.
+
+## [2026-12-17] query | 남성 02 데님 네 색상과 워싱 비교
+[[model-look-realism-2026-10]]에 FLUX 신규 5장과 원본의 색 차이를 기록했다. 다섯 품목의 모델 선택은 유지했다. 근거는 `backend/app/main.py:5565`다.
+
+## [2026-12-17] query | 데님 세 코디 Lite 대조와 남성 02 핏
+[[model-look-realism-2026-10]]에 동일 입력 Lite 세 장과 중청 포즈·핏 조정 두 장을 기록했다. 근거는 `backend/app/flux_looks.py:31`, `backend/app/main.py:5632`다.
+
+## [2026-12-17] ingest | 데님 착장 Lite 고정과 기본 모델 긴바지 핏 적용
+[[model-look-realism-2026-10]]에 데님 분기, 긴바지 핏, 남성 02 두 코디 실호출 결과를 기록했다. 근거는 `backend/app/main.py:5558`, `backend/app/flux_looks.py:31`이다.

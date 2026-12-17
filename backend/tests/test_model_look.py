@@ -7,6 +7,7 @@ from collections import deque
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from backend.app import worn_product
 
 
 MAIN_PATH = Path(__file__).parents[1].joinpath("app/main.py")
@@ -21,6 +22,7 @@ FNS = (
     '_model_look_garment_lines',
     '_model_look_outfit_block',
     '_model_look_outfit_rules',
+    '_ranked_garments',
     '_look_styling_block',
     '_personal_look_body_note',
     '_personal_look_framing_reference',
@@ -52,7 +54,7 @@ def load():
         or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in CONSTS)
         or (isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") in CONSTS)
     ]
-    ns = {"Image": Image, "ImageChops": ImageChops, "ImageDraw": ImageDraw, "ImageFilter": ImageFilter, "io": io, "deque": deque, "Any": object}
+    ns = {"Image": Image, "ImageChops": ImageChops, "ImageDraw": ImageDraw, "ImageFilter": ImageFilter, "io": io, "deque": deque, "Any": object, "worn_product": worn_product}
     exec(compile(ast.Module(body=body, type_ignores=[]), "<model-look>", "exec"), ns)
     return ns
 

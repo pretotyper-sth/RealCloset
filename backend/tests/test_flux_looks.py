@@ -105,8 +105,32 @@ def test_clothing_and_pose_are_separate_from_cast():
     assert 'contrast and extent of its wash' not in prompt
     assert 'No extra bleaching' not in prompt
     assert 'sole thickness from the footwear photo' in prompt
-    assert 'no leg elongation' in prompt and 'full thighs' in prompt
+    assert 'no leg elongation' in prompt and 'full thighs' not in prompt
+    assert 'hair at the nape' in prompt
     assert 'only clothing and footwear references' in prompt
     assert '11 percent' not in prompt
     assert 'full thighs' not in flux.prompt('m', 'items', 'm1')
     assert 'no leg elongation' not in flux.prompt('f', 'items', 'f1')
+
+
+@pytest.mark.parametrize("category,expected", [
+    ("상의", "sleeves"), ("아우터", "sleeves"), ("하의", "parallel legs"),
+    ("스커트", "skirt"), ("원피스", "dress"), ("신발", "left and right pair"),
+    ("가방", "bag"), ("모자", "hat"), ("소품", "accessory"),
+])
+def test_wish_layout_per_category(category, expected):
+    with patch.object(flux, "_generate") as generate:
+        flux.generate_wish("제품", "차콜", category, False)
+    generate.assert_called_once()
+    images, prompt, width, height = generate.call_args.args
+    assert images == [] and expected in prompt and width == height == 1024
+    if category not in ("상의", "아우터"):
+        assert "sleeves" not in prompt
+
+@pytest.mark.parametrize("cast", ["m1", "m2", "f1", "f2"])
+def test_trousers_use_original_body_and_text_pose(cast):
+    prompt = flux.prompt(cast[0], "jeans", cast, "Weight on right foot.", trouser_fit=True)
+    assert "Images 2 onward" in prompt and "image 2 for posture" not in prompt
+    assert "original head size" in prompt and "leg-to-torso ratio" in prompt
+    assert "single soft break" in prompt and "Weight on right foot." in prompt
+    assert "full thighs" not in prompt

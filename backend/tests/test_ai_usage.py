@@ -43,6 +43,13 @@ class AiUsageTest(unittest.TestCase):
             self.assertIsNone(self.rows[-1]['metadata']['cost_usd'])
             self.assertEqual(self.rows[-1]['metadata']['cost_status'], 'unknown')
 
+    def test_google_compatible_chat_bills_text_and_vision_only(self):
+        usage = {'prompt_tokens': 3188, 'completion_tokens': 245}
+        for model, expected in [('gemini-3.1-flash-lite', .0011645), ('gemini-3.1-flash-lite-image', None)]:
+            call_ai('u', 'classify', lambda **kw: SimpleNamespace(usage=usage), provider='google',
+                    model=model, ledger=self.ledger)
+            self.assertEqual(self.rows[-1]['metadata']['cost_usd'], expected)
+
     def test_each_failed_attempt_is_logged_and_reraised(self):
         def failure(**kwargs):
             raise TimeoutError('prompt must never be logged')

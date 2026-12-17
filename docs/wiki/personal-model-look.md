@@ -1,5 +1,13 @@
 # AI 착장 개인화 토글
 
+## 2026-12-17 동일 합성 인물 158cm 체형 대조
+
+동일한 얼굴·착장·포즈 참고로 59kg와 86kg를 FLUX로 생성했다. 화면 세로 40.5% 부근 상의 폭 중앙값은 178px와 213px였다. 이는 그래픽 차이이며 실측 정확도의 근거가 아니다. 근거는 `backend/app/main.py:4804`이다.
+
+## 2026-12-17 개인화 착장
+
+BFL_API_KEY가 있으면 개인화에 FLUX를 사용한다. 얼굴·포즈·상품을 순서대로 전달하고 사진·키·몸무게·모델을 캐시 키에 반영한다. 158 cm·59 kg과 171 cm·79 kg 합성 프로필을 각각 동일한 포즈와 상품을 사용한 기본 인물과 비교했다. 체형은 근사치이며 실측 핏이 아니다. 배경 양쪽에서 이어지는 영역을 보정하며 피부와 연한 셔츠의 색상 차이를 보호한다. 근거는 `backend/app/main.py:5396`, `backend/app/main.py:5504`이다.
+
 마이페이지 설정의 `내 얼굴·체형에 맞춰 보기`는 기본 off다. on 전환 시 프로필 사진·키·몸무게를 입력하는 시트를 열고, `다시 열지 않기`를 선택하면 `user_metadata.prefs.personalModelLookDontAsk`에 계정 단위로 저장한다. 사진·신체 정보가 없으면 저장할 수 없다(`frontend/src/proto/08-mypage.jsx`, `09-app.jsx`).
 
 개인화 착장 생성은 프로필 사진과 키·몸무게를 `/api/live/coordinate/looks`에 전달한다. Image 1은 사용자 얼굴·머리·정체성만, Image 2는 무신사 AI 스냅의 포즈·표정·시선·조명·구도만 참조한다. 스냅 모델의 체형과 셀카 크롭 비율을 몸의 기준으로 삼지 않는다(`backend/app/main.py`, `_personal_look_body_note`, `_model_look_prompt_with_reference`).

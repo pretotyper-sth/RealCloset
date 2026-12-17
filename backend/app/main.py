@@ -40,7 +40,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 from pydantic import BaseModel
 from supabase import Client, create_client
 
-from . import flux_looks, product_mask, shoe_completion, worn_product
+from . import flux_looks, lite_images, look_fit, product_mask, shoe_completion, worn_product
 from .look_branding import stamp_look
 from .look_references import REFERENCE_REV, choose_studio_reference
 
@@ -144,9 +144,21 @@ _TRYON_BUSY: set[str] = set()
 _TRYON_BUSY_LOCK = threading.Lock()
 
 
+# Gemini의 호환 엔드포인트를 사용하므로 Google 키만으로 텍스트와 비전 요청이 가능하다.
+GEMINI_TEXT_MODEL = os.getenv("GEMINI_TEXT_MODEL") or "gemini-3.1-flash-lite"
+text_client = OpenAI(
+    api_key=os.environ["GEMINI_API_KEY"].strip(),
+    base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+    max_retries=0, timeout=OPENAI_VISION_TIMEOUT,
+) if lite_images.configured() else openai_client
+TEXT_PROVIDER = "google" if lite_images.configured() else "openai"
+CLASSIFY_MODEL = GEMINI_TEXT_MODEL if TEXT_PROVIDER == "google" else OPENAI_CLASSIFY_MODEL
+TEXT_MODEL = GEMINI_TEXT_MODEL if TEXT_PROVIDER == "google" else OPENAI_VISION_MODEL
+
+
 def _vision_client():
     """짧은 타임아웃의 분류/감지용 클라이언트. 타임아웃 시 각자 폴백으로 진행."""
-    return openai_client.with_options(timeout=OPENAI_VISION_TIMEOUT)
+    return text_client.with_options(timeout=OPENAI_VISION_TIMEOUT)
 
 app = FastAPI(title="RealCloset API")
 from .style_studio import router as style_studio_router
@@ -1366,7 +1378,7 @@ def classify_item(path: str, extract_hint: str = "", user_id: str | None = None)
     }
     # 컷아웃·이미지 생성은 AI_TEST_MODE에서 막지만, 패션 거절은 값싼 분류만으로도
     # 가능해야 한다. (바로 보기는 클라 FaceDetector로 거르고, 옷장은 여기가 게이트)
-    if not openai_client:
+    if not text_client:
         return fallback
     hint = (extract_hint or "").strip()[:500]
     prompt = ""
@@ -1455,7 +1467,7 @@ def classify_item(path: str, extract_hint: str = "", user_id: str | None = None)
         content = _classification_content(path, prompt, hint)
         response = call_ai(user_id, "classify", _vision_client().chat.completions.create,
             metadata={"hint": bool(extract_hint), "footwear_detail": len(content) == 3},
-            model=OPENAI_CLASSIFY_MODEL,
+            provider=TEXT_PROVIDER, model=CLASSIFY_MODEL,
             messages=[
                 {
                     "role": "user",
@@ -1879,7 +1891,9 @@ def _open_source_image(path: str) -> Image.Image:
     return _trim_letterbox(Image.open(io.BytesIO(read_image_as_png_bytes(path))).convert("RGBA"))
 
 
-def _border_bg_stats(img: Image.Image, *, light_on_gray: bool = False) -> tuple[bool, tuple[int, int, int], float]:
+def _border_bg_stats(
+    img: Image.Image, *, light_on_gray: bool = False, generated: bool = False,
+) -> tuple[bool, tuple[int, int, int], float]:
     """테두리 픽셀 분석: (스튜디오 판으로 볼 수 있는지, 대표 배경색, 국소 편차 p90).
 
     예전 판정은 테두리 샘플의 97%가 중앙값 ±10 안에 들 것을 요구했다. 실제
@@ -1899,6 +1913,12 @@ def _border_bg_stats(img: Image.Image, *, light_on_gray: bool = False) -> tuple[
     for y in range(0, h, step):
         samples.append(px[0, y])
         samples.append(px[w - 1, y])
+    if generated and light_on_gray:
+        # 생성한 회색 판은 위아래 밝기가 다를 수 있다. 같은 변의 인접 픽셀끼리 비교한다.
+        split = 2 * len(range(0, w, step))
+        top, bottom = samples[:split:2], samples[1:split:2]
+        left, right = samples[split::2], samples[split + 1::2]
+        samples = top + right + bottom[::-1] + left[::-1] + top[:1]
     n = len(samples)
     med = tuple(sorted(s[i] for s in samples)[n // 2] for i in range(3))
     # 국소 편차: 인접 샘플 간 변화량. 그라데이션은 통과, 옷·소품이 테두리에
@@ -2193,7 +2213,7 @@ def studio_product_cutout(path: str, *, image: Image.Image | None = None, catego
 
 def _studio_cutout_from_image(
     img: Image.Image, tol_boost: int = 0, *, light_on_gray: bool = False, trousers: bool = False,
-    preserve_print: bool = False,
+    preserve_print: bool = False, open_frame: bool = False, generated: bool = False, light_shoes: bool = False,
 ) -> bytes | None:
     """studio_product_cutout의 본체. 이미 열려 있는(그리고 레터박스를 걷어낸) 이미지용.
 
@@ -2206,7 +2226,7 @@ def _studio_cutout_from_image(
     옷으로 남고, 임계선을 오가며 픽셀이 번갈아 지워져 체크무늬처럼 보였다.
     밝은 원단은 이 값을 올리면 옷이 지워질 수 있으므로 호출부에서 0을 준다.
     """
-    clean, _bg, local = _border_bg_stats(img, light_on_gray=light_on_gray)
+    clean, _bg, local = _border_bg_stats(img, light_on_gray=light_on_gray, generated=generated)
     if not clean:
         return None
     w, h = img.size
@@ -2231,6 +2251,8 @@ def _studio_cutout_from_image(
         size = 2 * max(1, min(4, min(w, h) // 256)) + 1
         maxdiff = maxdiff.filter(ImageFilter.MaxFilter(size)).filter(ImageFilter.MinFilter(size))
         tol += 4
+        if light_shoes:
+            maxdiff = product_mask.protect_light_sole(rgb, maxdiff, tol)
     diff_px = maxdiff.load()
     # 밝은 옷은 누수 통로를 끊기 위해 침식을 강하게. 어두운 옷은 소매·칼라 틈의
     # 판까지 침식에 막혀 섬으로 남고, 그 섬이 흰 덩어리로 카드에 보인다.
@@ -2327,6 +2349,11 @@ def _studio_cutout_from_image(
                 fringe, bg_set, hole_set, boundary, w, h, obj_area, reach, hole_cap, holes_total
             )
 
+    # 안경테 안쪽의 투명한 렌즈도 배경판이 보인다.
+    if open_frame:
+        for i, value in enumerate(maxdiff.tobytes()):
+            if value <= tol:
+                bg_set[i] = 1
     removed = 0
     for y in range(h):
         base = y * w
@@ -2378,7 +2405,7 @@ def _studio_cutout_from_image(
 
     # ---- 검증: 실패로 보이면 None을 돌려 기존 AI 경로로 넘긴다 ----
     fg_frac = 1.0 - removed / (w * h)
-    if not (0.06 <= fg_frac <= 0.9):
+    if not ((0.015 if open_frame else 0.06) <= fg_frac <= 0.9):
         return None
     alpha = img.getchannel("A")
     bbox = alpha.getbbox()
@@ -2403,7 +2430,7 @@ def _studio_cutout_from_image(
             total_c += 1
             if px[x, y][3] < 128 and not hole_set[y * w + x]:
                 hole += 1
-    if total_c and hole / total_c > 0.1:
+    if not open_frame and total_c and hole / total_c > 0.1:
         return None
 
     # 알파만 정리: 미디언으로 1px 톱니·튀는 점을 없애고(실루엣은 유지) 살짝 흐려
@@ -2620,9 +2647,15 @@ def generate_product_image(
                     raise ValueError("Unexpected product image dimensions")
                 if unfold:
                     cut = _finish_worn_product(image, meta)
+                    if use_flux and worn_product.solid_shirt(meta):
+                        cut = product_mask.match_shirt_color(cut, data)
                 else:
                     aligned = image.crop(box).resize(source.size, Image.Resampling.BILINEAR)
-                    cut = product_mask.extract(source, aligned, magenta, footwear=worn_product.is_footwear(meta))
+                    cut = product_mask.extract(
+                        source, aligned, magenta, footwear=worn_product.is_footwear(meta),
+                        garment=meta.get("category") in ("top", "outer", "bottom", "dress", "skirt"),
+                        single=meta.get("shot") == "product" and not others,
+                    )
         except (OSError, ValueError) as exc:
             meta["_extract_fail"] = "cutout_processing"
             meta["_extract_fail_info"] = {"type": type(exc).__name__}
@@ -2643,12 +2676,17 @@ def _finish_worn_product(image: Image.Image, meta: dict[str, Any]) -> bytes:
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         cut = finalize_cutout(buf.getvalue(), already_transparent=True, category=category)
+    elif (worn_product.is_eyewear(meta) and not worn_product.light_fabric(meta)
+          and min(_border_bg_stats(img)[1]) >= 240):
+        cut = product_mask.dark_frames_on_white(img)
     else:
         light = worn_product.light_fabric(meta)
-        preserve = category in ("top", "outer", "dress")
-        boost = 10 if light and min(_border_bg_stats(img)[1]) < 184 else (0 if light or preserve else 16)
+        preserve = category in ("top", "outer", "dress") or (light and category == "shoes")
+        boost = 14 if light and min(_border_bg_stats(img)[1]) < 184 else (0 if light or preserve else 16)
         cut = _studio_cutout_from_image(
             img, tol_boost=boost, light_on_gray=light, trousers=category == "bottom", preserve_print=preserve,
+            open_frame=worn_product.is_eyewear(meta), generated=True,
+            light_shoes=light and category == "shoes",
         )
     if not cut:
         raise ValueError("Unusable product background")
@@ -3034,7 +3072,7 @@ def style_attrs_from_image(image_url: str, name: str, category: str, color: str,
     기반 추론뿐이라 '카고'처럼 이름에 없는 성격을 놓친다. 사진을 다시 한 번 보면
     핏·소재·격식·톤이 정확해진다. 아이템당 비전 1회이므로 백필 스크립트에서만 쓴다.
     """
-    if not openai_client:
+    if not text_client:
         return {}
     prompt = f"""이 사진의 패션 아이템을 보고 코디에 필요한 속성만 채워라. 이름은 참고만 한다.
 이름: {name} / 카테고리: {_category_display(category)} / 색: {color}
@@ -3047,7 +3085,7 @@ JSON만 응답:
 - 확신이 없는 필드는 비운다."""
     try:
         response = call_ai(user_id, "style_attrs_image", _vision_client().chat.completions.create, metadata={"backfill": True},
-            model=OPENAI_CLASSIFY_MODEL,
+            provider=TEXT_PROVIDER, model=CLASSIFY_MODEL,
             messages=[{"role": "user", "content": [
                 {"type": "text", "text": prompt},
                 {"type": "image_url", "image_url": {"url": image_url}},
@@ -3071,11 +3109,11 @@ def _ensure_style_attrs(user_id: str, rows: list[dict[str, Any]], limit: int = 2
     옷장이 클 때 첫 추천이 통째로 느려지는 것보다, 두세 번에 걸쳐 채우는 게 낫다.
     """
     missing = [r for r in rows if not _row_style(r)][:limit]
-    if not missing or not openai_client or AI_TEST_MODE:
+    if not missing or not text_client or AI_TEST_MODE:
         return 0
     try:
-        response = call_ai(user_id, "style_attrs", openai_client.with_options(timeout=45).chat.completions.create, metadata={"count": len(missing)},
-            model=OPENAI_VISION_MODEL,
+        response = call_ai(user_id, "style_attrs", text_client.with_options(timeout=45).chat.completions.create, metadata={"count": len(missing)},
+            provider=TEXT_PROVIDER, model=TEXT_MODEL,
             messages=[{"role": "user", "content": _style_attr_prompt(missing)}],
             response_format={"type": "json_object"},
             temperature=0.2,
@@ -3262,8 +3300,8 @@ def recommend_text(
         f"[recommend] start pool={len(items)} styles={uniq_styles} max_combos={max_combos} anchor={bool(anchor)}",
         flush=True,
     )
-    if not openai_client or AI_TEST_MODE:
-        print("[recommend] no openai client / TEST MODE — fallback ($0)", flush=True)
+    if not text_client or AI_TEST_MODE:
+        print("[recommend] no text client / TEST MODE — fallback ($0)", flush=True)
         combos = fallback_combos(items, anchor, max_combos, tone, exclude_keys, uniq_styles, profile, include_ids)
         combos = _diversify_combo_bases(combos, by_id, max_combos)
         return _finish_combos(combos, items, wish_combos, profile, exclude_wishes)
@@ -3303,8 +3341,8 @@ wish는 제안 아이템이 있는 코디에만 넣고, 나머지 코디에서�
 """
     try:
         # 추천은 실패해도 fallback_combos가 있으니, Render 프록시(~100초)보다 짧게 제한
-        response = call_ai(user_id, "recommend_text", openai_client.with_options(timeout=60).chat.completions.create, metadata={"requested_count": max_combos},
-            model=OPENAI_VISION_MODEL,
+        response = call_ai(user_id, "recommend_text", text_client.with_options(timeout=60).chat.completions.create, metadata={"requested_count": max_combos},
+            provider=TEXT_PROVIDER, model=TEXT_MODEL,
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
             temperature=0.35,
@@ -4501,6 +4539,9 @@ def look_cache_key(item_ids: list[str]) -> str:
 
 def generate_look_image(user_id: str, combo: dict[str, Any], items: list[dict[str, Any]]) -> str | None:
     key = look_cache_key(combo["item_ids"])
+    use_flux = flux_looks.configured()
+    if use_flux:
+        key = f"flat-{flux_looks.MODEL}-{key}"
     cached = (
         supabase_admin.table("generated_images")
         .select("*")
@@ -4514,21 +4555,31 @@ def generate_look_image(user_id: str, combo: dict[str, Any], items: list[dict[st
     if cached:
         return cached[0].get("image_url")
     if not AI_TEST_MODE and (
-        not openai_client or not charge_credit(user_id, "look_image", {"cache_key": key})
+        not (use_flux or openai_client) or not charge_credit(user_id, "look_image", {"cache_key": key})
     ):
         return None
     board = Image.new("RGB", (1024, 1024), (244, 237, 232))
     slots = [(64, 64, 448, 448), (576, 64, 960, 448), (64, 576, 448, 960), (576, 576, 960, 960)]
-    for idx, item in enumerate(items[:4]):
+    thumb = 340
+    if use_flux and len(items) > 4:
+        # 다섯 번째부터 모자·신발이 누락되지 않도록 한 장 안에 모두 배치한다.
+        cols = int((len(items) - 1) ** .5) + 1
+        rows = (len(items) + cols - 1) // cols
+        side = 1024 // cols
+        thumb = int(side * .88)
+        slots = [(i % cols * side, i // cols * side, (i % cols + 1) * side, (i // cols + 1) * side)
+                 for i in range(rows * cols)]
+    for item, (x1, y1, x2, y2) in zip(items, slots):
         try:
             raw = supabase_admin.storage.from_(SUPABASE_BUCKET).download(item["storage_path"])
             image = Image.open(io.BytesIO(raw)).convert("RGBA")
-            image.thumbnail((340, 340))
-            x1, y1, x2, y2 = slots[idx]
+            image.thumbnail((thumb, thumb))
             x = x1 + ((x2 - x1) - image.width) // 2
             y = y1 + ((y2 - y1) - image.height) // 2
             board.paste(image, (x, y), image)
         except Exception:
+            if use_flux:
+                return None
             continue
     source = io.BytesIO()
     board.save(source, format="PNG")
@@ -4544,6 +4595,11 @@ def generate_look_image(user_id: str, combo: dict[str, Any], items: list[dict[st
         if AI_TEST_MODE:
             print("[look] TEST MODE — 로컬 콜라주만, AI 미호출 ($0)", flush=True)
             out = source.getvalue()  # 위에서 만든 콜라주 보드를 그대로 사용
+        elif use_flux:
+            out = call_ai(
+                user_id, "look_image", flux_looks.portrait, [source.getvalue()], prompt,
+                provider="bfl", metadata={"model": flux_looks.MODEL, "cache_key": key, "size": "1024x1536"},
+            ).png
         else:
             result = call_ai(user_id, "look_image", openai_client.images.edit, metadata={"cache_key": key},
                 model=OPENAI_IMAGE_MODEL,
@@ -4731,12 +4787,14 @@ def _look_styling_block(
 
 
 def _model_look_outfit_rules(items: list[dict[str, Any]]) -> str:
+    slit = ("Match the visible dress slit on the same side and at the same height as the product. "
+            "Show the split naturally with the step. ") if any(worn_product.slit_dress(i) for i in items) else ""
     return (
         "The outfit inventory below is exhaustive. Wear only these listed items. "
         "Reference-person clothing and accessories are not outfit inputs; remove them unless listed. "
         "Do not invent a belt, watch, jewelry, bag, or extra layer. Empty slots mean none. "
         "Belt loops on trousers do not authorize a belt. Preserve integral garment details.\n"
-        f"OUTFIT INVENTORY:\n{_model_look_outfit_block(items)}\n"
+        f"{slit}OUTFIT INVENTORY:\n{_model_look_outfit_block(items)}\n"
     )
 
 
@@ -4762,8 +4820,13 @@ def _personal_look_body_note(height: str | None, weight: str | None) -> str:
         build = "slim build with a gently narrower torso and limbs, without an extremely thin silhouette"
     elif ratio < 24:
         build = "average build with balanced torso, waist and limb fullness"
+        if ratio >= 23:
+            build += ", natural soft waist and substantial upper arms, relaxed abdomen, no narrow model waist"
     elif ratio < 28:
         build = "slightly fuller build with visible fullness at the waist, upper arms and thighs"
+    elif ratio >= 32:
+        build = ("fuller build with a distinctly broad rounded midsection, naturally full upper arms, "
+                 "wide hips and substantial thighs. Give the torso real depth and volume under the clothing")
     else:
         build = "fuller build with a moderately broader torso, visibly thicker waist, soft abdomen, fuller upper arms and thighs, without exaggeration"
     return (
@@ -4848,6 +4911,8 @@ def _model_look_prompt_with_reference(
 
 
 def _model_identity_cache_key(gender: str | None) -> str:
+    if flux_looks.configured():
+        return f"model-id-v11-{flux_looks.MODEL}-{_look_gender_key(gender)}"
     return f"model-id-v11-{_look_gender_key(gender)}"
 
 
@@ -4970,6 +5035,14 @@ def _generate_model_identity_png(user_id: str, gender: str | None) -> bytes | No
             buf = io.BytesIO()
             board.save(buf, format="PNG")
             out = buf.getvalue()
+        elif flux_looks.configured():
+            seed = _mood_identity_seed(gender)
+            out = call_ai(
+                user_id, "model_identity", flux_looks.portrait, [seed[0]] if seed else [],
+                _model_look_prompt(gender) + " One fully clothed adult in everyday basics, neutral standing pose, "
+                "head and both shoes visible, hands apart, no accessories, no text.",
+                provider="bfl", metadata={"model": flux_looks.MODEL, "size": "1024x1536"},
+            ).png
         elif not openai_client:
             return None
         else:
@@ -5299,21 +5372,18 @@ def _model_look_board(items: list[dict[str, Any]]) -> bytes:
     return buf.getvalue()
 
 
+def _ranked_garments(items):
+    order = {slot: i for i, slot in enumerate(_LOOK_SLOT_ORDER)}
+    return sorted((i for i in items if i.get("storage_path")),
+                  key=lambda i: order.get(_category_key(i.get("category")), 99))
+
+
 def _garment_edit_images(items: list[dict[str, Any]], start_at: int = 2, *, limit: int = 6) -> list[io.BytesIO]:
     """옷장 실물 컷을 별도 입력으로 넘긴다. 한 장 격자로 붙이면 출력에 칸이 남는다.
 
     순서는 Image 2+=의류 역할이 드러나게 상의→하의→아우터→신발→소품.
     """
-    ranked = sorted(
-        enumerate(items),
-        key=lambda pair: (
-            _LOOK_SLOT_ORDER.index(_category_key(pair[1].get("category")))
-            if _category_key(pair[1].get("category")) in _LOOK_SLOT_ORDER
-            else 99,
-            pair[0],
-        ),
-    )
-    available = [item for _, item in ranked if item.get("storage_path")]
+    available = _ranked_garments(items)
     picked = list(enumerate(available[:limit], start=start_at))
 
     def fetch(n: int, item: dict[str, Any]) -> io.BytesIO | None:
@@ -5336,23 +5406,33 @@ def _garment_edit_images(items: list[dict[str, Any]], start_at: int = 2, *, limi
     return [f for f in got if f is not None]
 
 
-def _balance_studio_grey(img: Image.Image) -> Image.Image:
+def _balance_studio_grey(img: Image.Image, *, warm_studio: bool = False) -> Image.Image:
     """양쪽 스튜디오와 연결된 밝은 배경만 맞춘다. 옷 내부와 접지 그림자는 보존한다."""
     w, h = img.size
     edge = max(1, w // 16)
     sides = Image.new("RGB", (2, 32))
     for i, x in enumerate((0, w - edge)):
         sides.paste(img.crop((x, 0, x + edge, h)).resize((1, 32), Image.Resampling.BOX), (i, 0))
-    if any(min(rgb) < 175 or max(rgb) - min(rgb) > 24 for _, rgb in sides.getcolors()):
+    if any(min(rgb) < (140 if warm_studio else 175) or max(rgb) - min(rgb) > 24 for _, rgb in sides.getcolors()):
         return img
-    r, g, b = ImageChops.difference(img, sides.resize(img.size, Image.Resampling.BILINEAR)).split()
+    plate = sides.resize(img.size, Image.Resampling.BILINEAR)
+    r, g, b = ImageChops.difference(img, plate).split()
     delta = ImageChops.lighter(ImageChops.lighter(r, g), b)
     # Flood only from the corners at reduced resolution, then protect edges at full resolution.
     red, green, blue = img.split()
     chroma = ImageChops.subtract(ImageChops.lighter(red, ImageChops.lighter(green, blue)),
                                  ImageChops.darker(red, ImageChops.darker(green, blue)))
     # Include broad neutral wall shadows without desaturating skin or colored garments.
-    distance = ImageChops.lighter(delta, chroma.point(lambda v: min(255, 2 * v)))
+    if warm_studio:
+        # 배경과 명도가 비슷해도 색 방향이 다른 셔츠와 피부는 제외한다.
+        pr, pg, pb = plate.split()
+        def channel_gap(a, b, c, d):
+            return ImageChops.difference(ImageChops.subtract(a, b, offset=128),
+                                         ImageChops.subtract(c, d, offset=128))
+        gap = ImageChops.lighter(channel_gap(red, blue, pr, pb), channel_gap(green, blue, pg, pb))
+        distance = ImageChops.lighter(delta.point(lambda v: int(v * .64)), gap.point(lambda v: min(255, v * 4)))
+    else:
+        distance = ImageChops.lighter(delta, chroma.point(lambda v: min(255, 2 * v)))
     small = distance.copy()
     small.thumbnail((200, 250), Image.Resampling.BOX)
     mask = small.point(lambda d: 255 if d < 45 else 0)
@@ -5361,6 +5441,8 @@ def _balance_studio_grey(img: Image.Image) -> Image.Image:
             ImageDraw.floodfill(mask, corner, 128)
     connected = mask.point(lambda v: 255 if v == 128 else 0).resize(img.size, Image.Resampling.BILINEAR)
     strength = distance.point(lambda d: max(0, min(227, (45 - d) * 12)))
+    if warm_studio:
+        strength = distance.filter(ImageFilter.GaussianBlur(2)).point(lambda d: max(0, min(216, (45 - d) * 8)))
     # Preserve contact at the soles, then fade back to the studio floor at the lower edge.
     floor = Image.new("L", (1, h), 255)
     for y in range(round(h * .85), h):
@@ -5372,7 +5454,8 @@ def _balance_studio_grey(img: Image.Image) -> Image.Image:
                            ImageChops.multiply(connected, strength))
 
 
-def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False, match_grey: bool = False) -> bytes:
+def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False, match_grey: bool = False,
+                       warm_studio: bool = False) -> bytes:
     img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
     # Off-white FLUX backgrounds can have a broad side shadow. Keep the camera axis fixed.
     if off_white or match_grey:
@@ -5410,7 +5493,7 @@ def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False, match_grey:
         min(w, left + scaled.width), min(h, top + scaled.height), feather=feather,
     )
     if match_grey:
-        canvas = _balance_studio_grey(canvas)
+        canvas = _balance_studio_grey(canvas, warm_studio=warm_studio)
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")
     return buf.getvalue()
@@ -5448,6 +5531,7 @@ def generate_model_look_image(
 ) -> str | None:
     """성별별 스냅 레퍼런스에 옷장 실물을 입힌 전신 컷.
 
+    기본 긴바지 착장은 기준 인물과 상품컷에 포즈 문장을 더한다.
     개인화는 얼굴 사진 + 스냅 구도 + 상품컷을 사용한다. 이전 착장 결과는 쓰지 않는다.
 
     stage(key)를 주면 실제 단계가 바뀔 때마다 부른다 — 화면 문구가 진짜 진행을
@@ -5474,18 +5558,34 @@ def generate_model_look_image(
 
     cast_gender = _look_gender_key(gender)
     use_cast = not personal and reference_png is None
-    quality = OPENAI_IMAGE_QUALITY_LOOK
+    denim = [
+        item for item in items
+        if _category_key(item.get("category")) in {"top", "outer", "bottom", "skirt", "dress"}
+        and look_fit.is_denim(item)
+    ]
+    use_lite = bool(denim)
+    use_flux = not use_lite and flux_looks.configured()
+    trouser_fit = use_cast and composition_reference_png is None and any(
+        _category_key(item.get("category")) == "bottom" and look_fit.long_pants(item) for item in items
+    )
+    if use_lite:
+        look_model, quality = lite_images.MODEL, "1K"
+    elif use_cast or use_flux:
+        look_model, quality = flux_looks.MODEL, "928x1152"
+    else:
+        look_model, quality = OPENAI_IMAGE_MODEL_LOOK, OPENAI_IMAGE_QUALITY_LOOK
     hem_seed = look_cache_key(item_ids)
     composition_tag = hashlib.sha256(composition_reference_png or reference_png or b'').hexdigest()[:12]
     if pose:
         composition_tag += "-" + hashlib.sha256(pose.encode()).hexdigest()[:8]
     if use_cast:
-        key = f"cast-grey-v2-{flux_looks.MODEL}-{hem_seed}-{cast_gender}-{composition_tag}-{REFERENCE_REV}"
+        version = "fit1" if trouser_fit or use_lite else "v2"
+        key = f"cast-grey-{version}-{look_model}-{hem_seed}-{cast_gender}-{composition_tag}-{REFERENCE_REV}"
     elif personal:
         identity_tag = hashlib.sha256(reference_png or b'').hexdigest()[:12]
-        key = f"model-greige-gender2-{hem_seed}-{_look_gender_key(gender)}-personal-body2-facepose1-{identity_tag}-{composition_tag}-{str(height or '').strip()}-{str(weight or '').strip()}-{OPENAI_IMAGE_MODEL_LOOK}-{quality}-{REFERENCE_REV}"
+        key = f"model-greige-gender2-{hem_seed}-{cast_gender}-personal-body2-facepose1-{identity_tag}-{composition_tag}-{str(height or '').strip()}-{str(weight or '').strip()}-{look_model}-{quality}-{REFERENCE_REV}"
     else:
-        key = f"model-greige-gender2-{hem_seed}-{_look_gender_key(gender)}-{composition_tag}-{OPENAI_IMAGE_MODEL_LOOK}-{quality}-{REFERENCE_REV}"
+        key = f"model-greige-gender2-{hem_seed}-{cast_gender}-{composition_tag}-{look_model}-{quality}-{REFERENCE_REV}"
     t0 = time.perf_counter()
     cached = (
         supabase_admin.table("generated_images")
@@ -5501,11 +5601,26 @@ def generate_model_look_image(
         ms = int((time.perf_counter() - t0) * 1000)
         print(f"[timing] model-look cache=1 key={key[-24:]} duration_ms={ms}", flush=True)
         return cached[0].get("image_url")
-    if not AI_TEST_MODE and (
-        not (flux_looks.configured() if use_cast else openai_client)
-        or not charge_credit(user_id, "model_look", {"cache_key": key})
-    ):
+    configured = lite_images.configured() if use_lite else (use_flux or (not use_cast and openai_client))
+    if not AI_TEST_MODE and (not configured or not charge_credit(user_id, "model_look", {"cache_key": key})):
         return None
+
+    def generate(refs, prompt, products, metadata):
+        garments = [product.getvalue() for product in products]
+        if use_lite:
+            notes = [
+                look_fit.denim_color(photo, index)
+                for index, (item, photo) in enumerate(zip(_ranked_garments(items), garments), len(refs) + 1)
+                if item in denim
+            ]
+            prompt += "\n" + "\n".join(notes)
+        return call_ai(
+            user_id, "model_look", lite_images.generate if use_lite else flux_looks.generate,
+            [*refs, *garments], prompt, provider="google" if use_lite else "bfl",
+            metadata={"model": look_model, "size": quality, "cache_key": key, **metadata},
+            **({"ratio": "4:5"} if use_lite else {}),
+        ).png
+
     try:
         mark("prep")
         studio_reference = None
@@ -5514,35 +5629,28 @@ def generate_model_look_image(
         composition = composition_reference_png
         if composition is None and not (reference_png and not personal):
             studio_reference = choose_studio_reference(cast_gender, user_id, pose)
-            if studio_reference:
+            if studio_reference and not trouser_fit:
                 composition = _image_bytes_to_png(studio_reference["path"].read_bytes())
         pose_note = studio_reference["pose_note"] if studio_reference else ""
+        ref_meta = {"reference_id": studio_reference["id"] if studio_reference else None, "reference_rev": REFERENCE_REV}
         if use_cast:
-            if not composition:
+            if trouser_fit:
+                pose_note = look_fit.pose_direction(studio_reference) if studio_reference else "Face the viewer, weight on one leg."
+            elif not composition:
                 return None
             model_path = flux_looks.choose_model(cast_gender)
             identity = model_path.read_bytes()
-            quality = "928x1152"
             if AI_TEST_MODE:
                 out = _image_bytes_to_png(identity)
             else:
-                # FLUX accepts ten inputs, including the cast and pose. Never silently drop a product.
-                expected = sum(bool(item.get("storage_path")) for item in items)
-                garments = _garment_edit_images(items, start_at=3, limit=8)
-                if len(garments) < expected:
+                refs = [identity] if trouser_fit else [identity, composition]
+                garments = _garment_edit_images(items, start_at=len(refs) + 1, limit=10 - len(refs))
+                if not garments or len(garments) < sum(bool(item.get("storage_path")) for item in items):
                     return None
                 mark("dress")
-                result = call_ai(
-                    user_id, "model_look", flux_looks.generate,
-                    [identity, composition, *(f.getvalue() for f in garments)],
-                    flux_looks.prompt(cast_gender, _model_look_outfit_rules(items), model_path.stem, pose_note),
-                    provider="bfl", metadata={
-                        "model": flux_looks.MODEL, "size": quality, "cast": model_path.stem,
-                        "reference_id": studio_reference["id"] if studio_reference else None,
-                        "reference_rev": REFERENCE_REV, "cache_key": key,
-                    },
-                )
-                out = result.png
+                prompt = flux_looks.prompt(cast_gender, _model_look_outfit_rules(items), model_path.stem,
+                                           pose_note, trouser_fit=trouser_fit)
+                out = generate(refs, prompt, garments, {**ref_meta, "cast": model_path.stem, "trouser_fit": trouser_fit})
         else:
             composition = composition or reference_png or _ensure_model_identity_png(user_id, gender)
             identity = reference_png or composition
@@ -5556,10 +5664,18 @@ def generate_model_look_image(
             )
             if pose_note:
                 prompt += "\nPose direction takes priority over the example pose. " + pose_note
-            look_model = OPENAI_IMAGE_MODEL_LOOK
             if AI_TEST_MODE:
                 print("[model-look] TEST MODE — 기준 인물만, AI 미호출 ($0)", flush=True)
                 out = identity or _model_look_board(items)
+            elif use_lite or use_flux:
+                if not identity or (personal and not composition):
+                    return None
+                refs = [identity, composition] if personal else [identity]
+                garments = _garment_edit_images(items, start_at=len(refs) + 1, limit=10 - len(refs))
+                if not garments or len(garments) < sum(bool(i.get("storage_path")) for i in items):
+                    return None
+                mark("dress")
+                out = generate(refs, prompt, garments, {**ref_meta, "personal": personal})
             elif identity:
                 images = [_png_named(identity, "01-profile.png" if personal else "01-default-reference.png")]
                 if personal and composition:
@@ -5596,8 +5712,8 @@ def generate_model_look_image(
         try:
             out = _remove_look_background_seams(out)
             out = _crop_look_to_card(out)
-            if personal or (use_cast and model_path.stem == "m2"):
-                out = _frame_studio_look(out, match_grey=True)
+            if personal or use_lite or (use_cast and model_path.stem == "m2"):
+                out = _frame_studio_look(out, match_grey=True, warm_studio=use_lite or (personal and use_flux))
             else:
                 out = _frame_studio_look(out, off_white=True) if use_cast else _frame_studio_look(out)
         except Exception as crop_exc:  # noqa: BLE001
@@ -7691,7 +7807,7 @@ def live_reextract_item(item_id: str, user: UserContext = Depends(current_user))
     def work() -> dict[str, Any]:
         try:
             # 구버전에는 촬영 형태가 없었다. 사용자가 재추출한 원본만 다시 판별한다.
-            if not meta.get("shot") and meta.get("original_path") and openai_client and not AI_TEST_MODE:
+            if not meta.get("shot") and meta.get("original_path") and text_client and not AI_TEST_MODE:
                 target = meta.get("extract_hint") or row.get("name") or ""
                 classified = classify_item(tmp_path, target, user_id=uid)
                 require_fashion_item(classified)
@@ -8300,19 +8416,53 @@ def _tryon_make_assets(png_bytes: bytes) -> dict[str, bytes]:
         im.save(buf, format="PNG")
         return buf.getvalue()
 
-    def punch(hole: Image.Image) -> Image.Image:
-        rgba = rgb.convert("RGBA")
+    def punch(hole: Image.Image, source: Image.Image) -> Image.Image:
+        rgba = source.convert("RGBA")
         rgba.putalpha(hole.convert("L").point(lambda v: 255 - v))
         return rgba
 
     top_h = _tryon_soft_hole(top_m)
     bot_h = _tryon_soft_hole(bot_m)
     full_h = ImageChops.lighter(top_h, bot_h)
+    # A dark shirt bleeds into antialiased skin and plate pixels. Recover their
+    # local color only at this boundary. Never enlarge the camera opening.
+    clean = rgb.copy()
+    radius = min(8, max(2, round(rgb.height / 175)))
+    rim = ImageChops.subtract(top_m.filter(ImageFilter.MaxFilter(2 * radius + 1)),
+                              top_m.filter(ImageFilter.MinFilter(7)))
+    rim = ImageChops.subtract(rim, bot_m.filter(ImageFilter.MaxFilter(3)))
+    # Normalize by the number of non-shirt samples, so a black shirt cannot
+    # darken the color estimate. Leave trousers and very dark regions alone.
+    valid = ImageChops.invert(full_h.point(lambda v: 255 if v else 0))
+    valid = ImageChops.darker(valid, rgb.convert("L").point(lambda v: 255 if v > 100 else 0))
+    outside = Image.composite(rgb, Image.new("RGB", rgb.size), valid)
+    def colors(size):
+        blur = ImageFilter.BoxBlur(size)
+        return valid.filter(blur).load(), outside.filter(blur).load()
+    count, sample = colors(radius + 6)
+    wide_count, wide_sample = colors(radius * 3)
+    pixels, dest, alpha = rgb.load(), clean.load(), top_h.load()
+    distance = top_m.filter(ImageFilter.BoxBlur(radius)).load()
+    for i, value in enumerate(rim.tobytes()):
+        if not value:
+            continue
+        xy = (i % rgb.width, i // rgb.width)
+        n, color = count[xy], sample[xy]
+        if n < 42 and wide_count[xy] > n:
+            n, color = wide_count[xy], wide_sample[xy]
+        r, g, b = pixels[xy]
+        if n < 20 or b > r + 12:
+            continue
+        nearby = [min(255, round(c * 255 / n)) for c in color]
+        strength = min(1, distance[xy] / 73)
+        if not alpha[xy]:
+            strength *= min(1, max(0, (nearby[0] - r) / 46))
+        dest[xy] = tuple(round(a + strength * (b - a)) for a, b in zip((r, g, b), nearby))
     return {
         "body": png(rgb.convert("RGBA")),
-        "top": png(punch(top_h)),
-        "bottom": png(punch(bot_h)),
-        "full": png(punch(full_h)),
+        "top": png(punch(top_h, clean)),
+        "bottom": png(punch(bot_h, rgb)),
+        "full": png(punch(full_h, clean)),
     }
 
 
@@ -8652,7 +8802,9 @@ def live_tryon_body(body: TryOnBody, user: UserContext = Depends(current_user)):
         try:
             ensure_within_limit(uid, "tryon_body", email=user.email)
             ensure_within_daily_fail(uid, "tryon_body", email=user.email)
-            if not openai_client:
+            use_lite = lite_images.configured()
+            model = lite_images.MODEL if use_lite else OPENAI_IMAGE_MODEL_TRYON
+            if not use_lite and not openai_client:
                 raise HTTPException(status_code=503, detail=_TRYON_FAIL_MSG["no_openai"])
 
             last_info = None
@@ -8660,20 +8812,27 @@ def live_tryon_body(body: TryOnBody, user: UserContext = Depends(current_user)):
             for attempt in range(3):
                 report("tryon_generate" if attempt == 0 else "tryon_retry")
                 try:
-                    source = io.BytesIO(face)
-                    source.name = "face.png"
-                    result = call_ai(uid, "tryon_body", openai_client.with_options(timeout=OPENAI_IMAGE_TIMEOUT_TRYON, max_retries=0).images.edit, metadata={"attempt": attempt, "key": key},
-                        model=OPENAI_IMAGE_MODEL_TRYON,
-                        image=source,
-                        prompt=_TRYON_BODY_PROMPT + profile_note,
-                        size="1024x1536",
-                        quality=OPENAI_IMAGE_QUALITY_TRYON,
-                    )
-                    out = base64.b64decode(result.data[0].b64_json)
+                    if use_lite:
+                        out = call_ai(
+                            uid, "tryon_body", lite_images.generate, [_image_bytes_to_png(face)],
+                            lite_images.TRYON_PROMPT + profile_note, "2:3", provider="google",
+                            metadata={"model": model, "size": "1K", "attempt": attempt, "key": key},
+                        ).png
+                    else:
+                        source = io.BytesIO(face)
+                        source.name = "face.png"
+                        result = call_ai(uid, "tryon_body", openai_client.with_options(timeout=OPENAI_IMAGE_TIMEOUT_TRYON, max_retries=0).images.edit, metadata={"attempt": attempt, "key": key},
+                            model=OPENAI_IMAGE_MODEL_TRYON,
+                            image=source,
+                            prompt=_TRYON_BODY_PROMPT + profile_note,
+                            size="1024x1536",
+                            quality=OPENAI_IMAGE_QUALITY_TRYON,
+                        )
+                        out = base64.b64decode(result.data[0].b64_json)
                 except Exception as exc:  # noqa: BLE001
                     last_info = _openai_error_info(exc)
                     print(f"[tryon] body failed: {_fail_log(last_info)}", flush=True)
-                    if attempt < 2 and _openai_fail_key(last_info) in ("timeout", "network", "rate_limit", "upstream", "api_error"):
+                    if not use_lite and attempt < 2 and _openai_fail_key(last_info) in ("timeout", "network", "rate_limit", "upstream", "api_error"):
                         time.sleep(2 ** attempt)
                         continue
                     note_fail(uid, "tryon_body", {"key": key, "why": "api", "code": _openai_fail_key(last_info), "attempt": attempt})
@@ -8691,7 +8850,7 @@ def live_tryon_body(body: TryOnBody, user: UserContext = Depends(current_user)):
                 if _tryon_assets_valid(assets_bytes, mask_reasons):
                     break
                 print(f"[tryon] mask quality weak — retry gen attempt={attempt}", flush=True)
-                log_ai_usage(uid, "tryon_validation", OPENAI_IMAGE_MODEL_TRYON, {"key": key, "attempt": attempt, "reasons": mask_reasons})
+                log_ai_usage(uid, "tryon_validation", model, {"key": key, "attempt": attempt, "reasons": mask_reasons})
                 assets_bytes = None
                 if attempt < 2:
                     report("tryon_retry")
@@ -8719,8 +8878,8 @@ def live_tryon_body(body: TryOnBody, user: UserContext = Depends(current_user)):
                     "user_id": uid, "cache_key": key, "kind": "tryon_body",
                     "storage_path": storage_path, "image_url": urls["body"],
                     "metadata": {
-                        "model": OPENAI_IMAGE_MODEL_TRYON,
-                        "quality": OPENAI_IMAGE_QUALITY_TRYON,
+                        "model": model,
+                        "quality": "1K" if use_lite else OPENAI_IMAGE_QUALITY_TRYON,
                         "mask": "tryon22",
                         "assets": urls,
                     },
@@ -9305,19 +9464,15 @@ def generate_wish_product_image(
     color = str(wish.get("color") or "").strip()
     cat = _category_display(wish.get("category"))
     category = _category_key(wish.get("category"))
-    if category in {"top", "outer"} and flux_looks.configured():
-        light = any(word in (color or name).lower() for word in (
-            "화이트", "흰", "아이보리", "크림", "오프화이트", "white", "ivory", "cream",
-        ))
+    if flux_looks.configured():
+        light = worn_product.light_fabric(wish)
         try:
             result = call_ai(
                 user_id, "wish_product_image", flux_looks.generate_wish, name, color, cat, light,
                 provider="bfl", metadata={"model": flux_looks.MODEL, "category": cat, "size": "1024x1024"},
             )
             with Image.open(io.BytesIO(result.png)) as image:
-                cut = _studio_cutout_from_image(
-                    image.convert("RGBA"), tol_boost=0 if light else 16, light_on_gray=light,
-                )
+                cut = _finish_worn_product(image, {**wish, "category": category})
             # 배경을 분리할 수 없는 컷은 저장하지 않는다. 실패 시 유료 재호출도 하지 않는다.
             return normalize_product_canvas(cut, category) if cut else None
         except Exception as exc:  # noqa: BLE001

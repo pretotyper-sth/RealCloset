@@ -133,6 +133,30 @@ class StudioFringeTest(unittest.TestCase):
         d.rectangle((86, 20, 174, 282), fill="white")
         self.assertIsNone(cut(img, trousers=True))
 
+    def test_eyeglass_lenses_do_not_trigger_garment_hole_rejection(self):
+        img = Image.new("RGBA", (320, 320), "white")
+        d = ImageDraw.Draw(img)
+        for x in (24, 174):
+            d.ellipse((x, 104, x + 122, 209), outline="black", width=9)
+        d.rectangle((140, 131, 180, 139), fill="black")
+        raw = self.ns["_studio_cutout_from_image"](img, open_frame=True)
+        out = Image.open(io.BytesIO(raw))
+        self.assertEqual(out.getpixel((out.width // 4, out.height // 2))[3], 0)
+        self.assertGreater(sum(out.getchannel("A").histogram()[128:]), 3000)
+
+    def test_generated_gray_plate_can_vary_between_top_and_bottom(self):
+        img = Image.new("RGBA", (260, 260))
+        d = ImageDraw.Draw(img)
+        for y in range(260):
+            d.line((0, y, 259, y), fill=(128 + y // 6,) * 3)
+        d.rectangle((40, 70, 220, 210), fill="white")
+        cut = self.ns["_studio_cutout_from_image"]
+        self.assertIsNone(cut(img.copy(), light_on_gray=True))
+        raw = cut(img, light_on_gray=True, generated=True, tol_boost=14)
+        result = Image.open(io.BytesIO(raw))
+        self.assertEqual(result.getpixel((10, 10))[3], 0)
+        self.assertEqual(result.getpixel((90, 70))[3], 255)
+
     def test_unfolded_shirt_keeps_white_print_near_the_cuff(self):
         img = Image.new("RGBA", (300, 300), "white")
         d = ImageDraw.Draw(img)

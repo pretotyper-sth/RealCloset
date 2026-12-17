@@ -1,7 +1,105 @@
 """상품 추출용 위치 표시. AI 결과는 마스크로만 쓰고 RGB는 입력에서 가져온다."""
 import io
+from statistics import median
 
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+
+
+def match_shirt_color(cut, source):
+    """무지 셔츠의 원단 중간색만 맞춘다. 조명색은 좌우 배경이 일치할 때만 추정한다."""
+    with Image.open(io.BytesIO(cut)) as im:
+        shirt = im.convert("RGBA")
+    with Image.open(io.BytesIO(source)) as im:
+        scene = im.convert("RGB").resize((120, 120), Image.Resampling.BOX)
+
+    def center(colors):
+        return tuple(round(median(c)) for c in zip(*colors))
+
+    def pixels(img):
+        return img.get_flattened_data() if hasattr(img, "get_flattened_data") else img.getdata()
+
+    thumb = shirt.resize((120, 120), Image.Resampling.BOX)
+    cloth = [p[:3] for p in pixels(thumb.crop((30, 25, 90, 93))) if p[3] > 240]
+    if len(cloth) < 900:
+        return cut
+    anchor = center(cloth)
+    # Neutral shirts, busy prints and strongly different source colors are ambiguous.
+    if max(anchor) - min(anchor) < 14 or min(anchor) < 45:
+        return cut
+    def similar(p):
+        d = [a - b for a, b in zip(p, anchor)]
+        return max(d) - min(d) < 15 and max(map(abs, d)) < 52
+    samples = [p for p in pixels(scene.crop((15, 14, 105, 77))) if similar(p)]
+    if len(samples) < 160 or sum(map(similar, cloth)) < .75 * len(cloth):
+        return cut
+    target = center(samples)
+    sides = [center(pixels(scene.crop((x, 25, x + 10, 60)))) for x in (3, 107)]
+    tint = [tuple(c - s[1] for c in s) for s in sides]
+    if (all(min(s) > 135 and max(s) - min(s) <= 28 for s in sides)
+            and max(abs(a - b) for a, b in zip(*tint)) <= 6):
+        target = tuple(t - round((a + b) / 2) for t, a, b in zip(target, *tint))
+    # Studio lighting is usually brighter than a worn snapshot. Retain a
+    # fraction of the generated exposure without pulling the hue back.
+    light = round((sum(anchor) - sum(target)) / 9)
+    shift = [max(-20, min(20, a - b + light)) for a, b in zip(target, anchor)]
+    # Only translate nearby fabric colors. Keep white buttons and edge alpha intact.
+    rgb = shirt.convert("RGB")
+    diff = ImageChops.difference(rgb, Image.new("RGB", rgb.size, anchor))
+    r, g, b = diff.split()
+    mask = ImageChops.lighter(r, ImageChops.lighter(g, b)).point(lambda v: min(255, max(0, (56 - v) * 9)))
+    shifted = Image.merge("RGB", [c.point(lambda v: v + delta) for c, delta in zip(rgb.split(), shift)])
+    result = Image.composite(shifted, rgb, mask)
+    result.putalpha(shirt.getchannel("A"))
+    buf = io.BytesIO()
+    result.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def dark_frames_on_white(image):
+    """얇은 테·코받침의 농도를 알파로 옮긴다. 렌즈 안의 흰 배경은 투명하게 둔다."""
+    img = image.convert("RGBA")
+    # Preserve faint contact shadows near the rims without retaining JPEG noise
+    # across the rest of the white plate. Use a continuous alpha ramp.
+    density = ImageChops.invert(img.convert("L"))
+    support = density.point(lambda v: 255 if v >= 45 else 0).filter(
+        ImageFilter.GaussianBlur(max(2, img.width / 48))).load()
+    pixels = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, _ = pixels[x, y]
+            ink = 255 - min(r, g, b)
+            if ink <= 4:
+                pixels[x, y] = (0, 0, 0, 0)
+            elif ink <= 30:
+                soft = min(1, support[x, y] / 8 + max(0, ink - 20) / 10)
+                pixels[x, y] = (0, 0, 0, round((ink - 4) * soft * 30 / 26))
+            elif ink < 130:
+                a = max(ink, round(255 * (ink - 20) / 110))
+                # 흰 판에서 이미 섞인 경계색이 새 배경에서 흰 테가 되지 않도록 복원한다.
+                pixels[x, y] = tuple(max(0, 255 - round((255 - v) * 255 / a)) for v in (r, g, b)) + (a,)
+    if not 0.012 <= sum(img.getchannel("A").histogram()[128:]) / (img.width * img.height) <= 0.55:
+        raise ValueError("Invalid eyewear silhouette")
+    output = io.BytesIO()
+    img.save(output, format="PNG")
+    return output.getvalue()
+
+
+def protect_light_sole(rgb, difference, tol):
+    """회색 판과 명도가 비슷해진 흰 밑창을 국소 명암 경계 안쪽까지만 보존한다."""
+    gray = rgb.convert("L").filter(ImageFilter.GaussianBlur(0.75))
+    jump = ImageChops.subtract(gray.filter(ImageFilter.MaxFilter(5)), gray.filter(ImageFilter.MinFilter(5)))
+    edge = jump.point(lambda v: 255 if v > 19 else 0)
+    core = difference.point(lambda v: 255 if v > tol + 10 else 0)
+    wall = ImageChops.lighter(edge, core).filter(ImageFilter.MaxFilter(5))
+    exterior = ImageOps.expand(wall, 1)
+    ImageDraw.floodfill(exterior, (0, 0), 128)
+    area = exterior.crop((1, 1, rgb.width + 1, rgb.height + 1))
+    area = area.point(lambda v: 0 if v == 128 else 255).filter(ImageFilter.MinFilter(9))
+    # 접지 그림자의 바깥 경계도 급격히 변한다. 어두운 바닥을 밑창에 합치지 않는다.
+    area = ImageChops.darker(area, gray.point(lambda v: 255 if v > 122 else 0))
+    if not core.getbbox() or sum(area.histogram()[128:]) > 1.25 * sum(core.histogram()[128:]):
+        return difference
+    return ImageChops.lighter(difference, area)
 
 
 def _signal(image, magenta):
@@ -128,7 +226,27 @@ def _shoe_edges(source, mask):
     return clean.filter(ImageFilter.MedianFilter(3))
 
 
-def extract(source, marked, magenta, *, footwear=False):
+def _restore_details(alpha, original, garment, single):
+    """원본의 투명 경계와 일치하는 단독 상품, 옷 안쪽의 작은 미표시 영역을 보존한다."""
+    if single and original.getextrema() == (0, 255):
+        # 다른 상품까지 되살리지 않도록 원본 실루엣의 사방과 면적을 모두 대조한다.
+        src = original.point(lambda v: 255 if v >= 128 else 0)
+        match = ImageChops.darker(src, alpha).point(lambda v: 255 if v >= 128 else 0)
+        box, hit = src.getbbox(), match.getbbox()
+        if (box and hit and max(abs(a - b) for a, b in zip(box, hit)) <= 3
+                and match.histogram()[255] >= 0.75 * src.histogram()[255]):
+            return original
+    if garment:
+        # 바깥 배경과 연결되지 않은 라벨·단추만 복원한다. 소매 사이처럼 큰 빈칸은 유지한다.
+        filled = ImageOps.expand(alpha.point(lambda v: 255 if v >= 128 else 0), 1)
+        ImageDraw.floodfill(filled, (0, 0), 128)
+        holes = filled.crop((1, 1, alpha.width + 1, alpha.height + 1)).point(lambda v: 255 if v == 0 else 0)
+        if holes.histogram()[255] <= 0.015 * sum(alpha.histogram()[128:]):
+            alpha = ImageChops.lighter(alpha, holes)
+    return ImageChops.darker(alpha, original)
+
+
+def extract(source, marked, magenta, *, footwear=False, garment=False, single=False):
     """좌표가 일치한 표식만 원본의 투명도로 옮긴다."""
     if source.size != marked.size:
         raise ValueError("Unexpected mask dimensions")
@@ -151,7 +269,7 @@ def extract(source, marked, magenta, *, footwear=False):
         raise ValueError("Source framing changed")
     edges = _shoe_edges(reference, mask) if footwear else _trim_spill(reference, mask)
     alpha = edges.filter(ImageFilter.GaussianBlur(0.7))
-    out.putalpha(ImageChops.darker(alpha, out.getchannel("A")))
+    out.putalpha(_restore_details(alpha, out.getchannel("A"), garment, single))
     if sum(out.getchannel("A").histogram()[128:]) < area * 0.55:
         raise ValueError("Incomplete product mask")
     buf = io.BytesIO()

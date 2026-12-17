@@ -137,8 +137,12 @@ class TryOnJobsTest(unittest.TestCase):
 
 
 class TryOnRetryTest(unittest.TestCase):
-    def run_generation(self, valid_on, upload_failures=0):
+    def run_generation(self, valid_on, upload_failures=0, lite=False):
         calls = {"generated": 0, "saved": {}, "usage": [], "failures": []}
+        def generate(images, prompt, ratio):
+            self.assertEqual((images, prompt, ratio), ([b'face'], 'lite prompt', '2:3'))
+            calls["generated"] += 1
+            return SimpleNamespace(png=b'image')
         def edit(**kwargs):
             calls["generated"] += 1
             return SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(b"image"))])
@@ -165,7 +169,10 @@ class TryOnRetryTest(unittest.TestCase):
               '_tryon_body_profile_note': lambda *args: '', 'hashlib': hashlib,
               'supabase_admin': Database(), '_TRYON_BUSY': set(), '_TRYON_BUSY_LOCK': threading.Lock(),
               'ensure_within_limit': noop, 'ensure_within_daily_fail': noop,
-              'openai_client': client, 'OPENAI_IMAGE_TIMEOUT_TRYON': 150,
+              'openai_client': None if lite else client, 'OPENAI_IMAGE_TIMEOUT_TRYON': 150,
+              '_image_bytes_to_png': lambda x: x,
+              'lite_images': SimpleNamespace(configured=lambda: lite, generate=generate,
+                                             MODEL='lite', TRYON_PROMPT='lite prompt'),
               'OPENAI_IMAGE_MODEL_TRYON': 'model', 'OPENAI_IMAGE_QUALITY_TRYON': 'high',
               '_TRYON_BODY_PROMPT': 'unchanged', 'io': io, 'base64': base64,
               'log_ai_usage': noop, '_tryon_make_assets': lambda blob: {k: b'image' for k in ('body', 'top', 'bottom', 'full')},
@@ -193,6 +200,16 @@ class TryOnRetryTest(unittest.TestCase):
         self.assertTrue(result['validated'])
         self.assertEqual(len(calls['usage']), 1)
         self.assertFalse(calls['failures'])
+
+    def test_lite_validates_before_saving_and_billing(self):
+        calls, result = self.run_generation(2, lite=True)
+        self.assertTrue(result['validated'])
+        self.assertEqual(calls['generated'], 2)
+        self.assertEqual(len(calls['saved']), 4)
+        self.assertEqual(len(calls['usage']), 1)
+        calls, result = self.run_generation(4, lite=True)
+        self.assertIsNone(result)
+        self.assertFalse(calls['saved'] or calls['usage'])
 
     def test_three_bad_masks_fail_without_saving_or_charging(self):
         calls, result = self.run_generation(4)

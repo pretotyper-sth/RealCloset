@@ -33,6 +33,28 @@ def test_only_alpha_changes_even_when_the_marker_covers_detail():
     assert out.getchannel("A").crop((65, 75, 110, 118)).getextrema() == (255, 255)
 
 
+def test_unmarked_neck_label_stays_opaque_but_background_is_removed():
+    source, marked = source_pair()
+    for item in [source, marked]:
+        ImageDraw.Draw(item).rectangle((106, 76, 128, 87), fill="white")
+    out = Image.open(io.BytesIO(product_mask.extract(source, marked, False, garment=True)))
+    assert out.getpixel((115, 82)) == (255, 255, 255, 255)
+    assert out.getpixel((5, 5))[3] == 0
+
+
+def test_preserve_existing_single_product_alpha_only_if_selection_matches():
+    source, marked = source_pair()
+    source.putalpha(0)
+    ImageDraw.Draw(source).rectangle((50, 50, 190, 270), fill="gray")
+    ImageDraw.Draw(marked).rectangle((70, 100, 120, 145), fill="white")
+    for single in (True, False):
+        raw = product_mask.extract(source, marked, False, footwear=True, single=single)
+        assert Image.open(io.BytesIO(raw)).getpixel((93, 120))[3] == (255 if single else 0)
+    ImageDraw.Draw(marked).rectangle((50, 50, 190, 110), fill="gray")
+    raw = product_mask.extract(source, marked, False, footwear=True, single=True)
+    assert Image.open(io.BytesIO(raw)).getpixel((60, 60))[3] == 0
+
+
 def test_green_garment_is_never_its_own_marker():
     _, green = source_pair()
     assert product_mask.marker(green)
@@ -58,7 +80,8 @@ def load_extract():
               _finish_worn_product=Mock(return_value=b"unfolded"), _supports_transparent=Mock(return_value=True),
               AI_TEST_MODE=False, read_image_as_png_bytes=Mock(return_value=raw.getvalue()),
               _resolve_extract_policy=Mock(return_value={"tier":"standard"}), charge_credit=Mock(),
-              flux_looks=Mock(MODEL="flux"), openai_client=None, call_ai=Mock())
+              flux_looks=Mock(MODEL="flux"), lite_images=Mock(MODEL="lite"), openai_client=None, call_ai=Mock())
+    ns["lite_images"].configured.return_value = False
     exec(compile(ast.Module(body=[fn], type_ignores=[]), "<extract>", "exec"), ns)
     return ns
 
@@ -244,3 +267,84 @@ def test_covered_collar_prioritizes_visible_construction():
     assert "더비" not in prompt and "레이스업 여밈" in prompt and "ankle opening" in prompt
     meta["style"]["details"] = ["레이스업 여밈"]
     assert "더비" in worn_product.prompt(meta) and "ankle opening" not in worn_product.prompt(meta)
+
+
+def test_eyewear_preserves_dark_rims_and_removes_white_lens():
+    image = Image.new('RGB', (200, 90), 'white')
+    draw = ImageDraw.Draw(image)
+    for x in (10, 110):
+        draw.ellipse((x, 10, x + 75, 80), outline='#202020', width=3)
+    draw.line((85, 45, 110, 45), fill='#888888')
+    img = Image.open(io.BytesIO(product_mask.dark_frames_on_white(image)))
+    assert img.getpixel((10, 45))[3] == 255
+    assert img.getpixel((40, 40))[3] == 0
+    assert 120 < img.getpixel((98, 45))[3] < 255
+
+
+def test_sole_rescues_gray_interior_and_leaves_floor_unchanged():
+    image = Image.new('RGB', (170, 140), '#bcbcbc')
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((25, 20, 145, 110), fill='white')
+    draw.rectangle((40, 91, 130, 102), fill='#bcbcbc')
+    diff = ImageChops.difference(image.convert('L'), Image.new('L', image.size, 188))
+    out = product_mask.protect_light_sole(image, diff, 18)
+    assert out.getpixel((72, 96)) == 255
+    assert out.getpixel((72, 115)) == 0
+
+
+@pytest.mark.parametrize("category,name", [("top", "라이트 블루 셔츠"), ("dress", "슬릿 롱 원피스")])
+def test_special_worn_garments_use_flux_once_even_with_google_key(category, name):
+    ns = load_extract()
+    ns['lite_images'].configured.return_value = True
+    meta = dict(category=category, name=name, shot='worn', style={'pattern': 'solid'})
+    image = io.BytesIO()
+    Image.new('RGB', (1024, 1024)).save(image, 'PNG')
+    ns['call_ai'].return_value.png = image.getvalue()
+    ns['_finish_worn_product'].return_value = image.getvalue()
+    assert ns['generate_product_image']('u','product.png',meta) == image.getvalue()
+    assert ns['call_ai'].call_count == 1
+    assert ns['call_ai'].call_args.args[2] is ns['flux_looks'].unfold_product
+    assert ns['call_ai'].call_args.kwargs['provider'] == 'bfl'
+    assert ('Keep the high slit visibly OPEN' in ns['call_ai'].call_args.args[4]) == (category == 'dress')
+    ns['lite_images'].generate.assert_not_called()
+
+
+def test_unrelated_patterns_are_not_changed_to_solid():
+    meta = dict(category='top', name='셔츠', style={'pattern':'stripe'}, shot='worn')
+    assert not worn_product.solid_shirt(meta)
+    assert "가로줄" not in worn_product.prompt(meta)
+    meta['style']['pattern'] = 'solid'
+    assert "가로줄" in worn_product.prompt(meta)
+    assert not worn_product.solid_shirt(dict(meta, name='티셔츠'))
+
+
+def test_frame_shadow_fades_but_opaque_rim_and_clear_space_remain():
+    img = Image.new('RGB', (200, 100), 'white')
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((30, 40, 165, 50), fill='#202020')
+    for y, v in enumerate((236, 242, 248), 51):
+        draw.line((35,y,160,y), fill=(v,v,v))
+    out = Image.open(io.BytesIO(product_mask.dark_frames_on_white(img)))
+    alpha = out.getchannel('A')
+    assert alpha.getpixel((80,50)) == 255
+    assert 25 > alpha.getpixel((80,51)) > alpha.getpixel((80,52)) > alpha.getpixel((80,53)) > 0
+    assert alpha.getpixel((80,55)) == 0
+
+
+def test_shirt_matches_visible_color_without_changing_texture_or_button_alpha():
+    def png(img):
+        b = io.BytesIO()
+        img.save(b, 'PNG')
+        return b.getvalue()
+    cut = Image.new('RGBA',(120,120),(174,180,202,255))
+    cut.putpixel((60,60),(178,184,206,255))
+    cut.putpixel((60,35),(252,251,250,255))
+    cut.putpixel((4,5),(0,0,0,0))
+    source = Image.new('RGB',(120,120),(185,177,166))
+    ImageDraw.Draw(source).rectangle((30,30,90,70),fill=(165,169,187))
+    result = Image.open(io.BytesIO(product_mask.match_shirt_color(png(cut),png(source))))
+    assert result.getpixel((45,45))[0] < 165
+    assert result.getpixel((60,35)) == cut.getpixel((60,35))
+    assert not ImageChops.difference(result.getchannel('A'),cut.getchannel('A')).getbbox()
+    assert [a-b for a,b in zip(result.getpixel((60,60)),result.getpixel((59,60)))] == [4,4,4,0]
+    assert product_mask.match_shirt_color(png(cut), png(Image.new('RGB', (120,120), 'red'))) == png(cut)

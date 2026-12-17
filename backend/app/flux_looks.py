@@ -28,7 +28,7 @@ def choose_model(gender):
     return random.choice(CAST[gender])
 
 
-def prompt(gender, inventory, cast_id=None, pose_note=""):
+def prompt(gender, inventory, cast_id=None, pose_note="", *, trouser_fit=False):
     identity_note = ""
     person = "adult man" if gender == "m" else "adult woman"
     if gender == "m":
@@ -38,20 +38,30 @@ def prompt(gender, inventory, cast_id=None, pose_note=""):
             "Keep the camera level at mid-torso, with no leg elongation or waist slimming. "
         )
         if cast_id == "m2":
-            identity_note += (
-                "Preserve the jet-black loose waves and hair at the nape. Keep the solid, balanced "
-                "build of image 1, with relaxed broad shoulders, a straight substantial torso, "
-                "natural hips and full thighs. Take trouser rise and leg width from the product."
-            )
+            identity_note += "Preserve the jet-black loose waves and hair at the nape. "
+    if trouser_fit:
+        identity_note += (
+            "Preserve the original head size, shoulder line, chest, hips, thigh size and leg-to-torso ratio "
+            "of image 1. Keep the natural adult build. Never shrink the head or raise the waist."
+        )
+        posture = f"""A poised, relaxed Korean fashion lookbook stance. Shoulders open and relaxed. {pose_note}
+Stand tall without stretching. Leave space between the shoes. Respect the product cut from waist to hem,
+including its original leg opening. Fit the waistband at its natural rise. Let each leg hang in a clean
+line from the hip, with a single soft break where the hem meets the shoe. Avoid extra volume around
+the thighs, sagging at the seat, stacked creases or bunching over the shoes. Style the top neatly
+at its original length, without hiding the trouser line in excess fabric."""
+        clothing = "Images 2 onward are the only clothing and footwear references. Ignore the clothing worn in image 1."
+    else:
+        posture = f"""Use image 2 for posture only. Follow its arm bends, hands and weight distribution, ignoring
+its face, styling, text, bags and backdrop. Do not repeat the pose of image 1.
+The following pose direction takes priority: {pose_note or "Follow the stance of image 2."}"""
+        clothing = "Images 3 onward are the only clothing and footwear references. Ignore ALL clothes and shoes on the people in images 1 and 2."
     return f"""One full-length editorial photograph of the same {person} as image 1.
 Image 1 alone defines the face, hairstyle, proportions and skin texture. Preserve the precise identity. {identity_note}
-Use image 2 for posture only. Follow its arm bends, hands and weight distribution, ignoring
-its face, styling, text, bags and backdrop. Do not repeat the pose of image 1.
-The following pose direction takes priority: {pose_note or "Follow the stance of image 2."}
-Keep hands apart on opposite sides of the body, even if either reference shows otherwise.
+{posture}
+Keep hands apart on opposite sides of the body.
 No clasped or overlapping hands, folded arms, cuff adjustments or reaching across the torso.
-Images 3 onward are the only clothing and footwear references. Ignore ALL clothes and shoes
-on the people in images 1 and 2. Match each product photograph exactly, including the collar,
+{clothing} Match each product photograph exactly, including the collar,
 placket, pocket shape, buttons, weave, color, garment length, trouser rise, leg width and hem.
 Show both shoes clearly under natural hems. Copy the toe shape, upper construction, straps,
 stitching, tread and sole thickness from the footwear photo. Keep the same heel height and
@@ -76,13 +86,27 @@ def generate(images, prompt):
     return _generate(images, prompt, 928, 1152)
 
 
+def portrait(images, prompt):
+    """기준 인물 또는 세로 플랫레이. 착장과 달리 2:3 비율이다."""
+    return _generate(images, prompt, 1024, 1536)
+
+
 def generate_wish(name, color, category, light):
-    """원본 상품이 없는 추천 의류만. 사용자 사진이나 옷장 데이터는 보내지 않는다."""
+    """원본이 없는 추천 상품을 그린다. 사용자 사진이나 옷장 데이터는 보내지 않는다."""
     bg = "medium neutral gray #BBBBBB" if light else "pure white"
+    layout = {
+        "상의": "Single complete garment laid flat, front facing, sleeves fully visible.",
+        "아우터": "Single complete garment laid flat, front facing, sleeves fully visible.",
+        "하의": "Front flat lay, full waistband, parallel legs a narrow gap apart, hems level.",
+        "스커트": "One complete skirt laid flat, front facing, from waistband to hem.",
+        "원피스": "One full front-facing dress laid flat, from shoulders to hem.",
+        "신발": "One matching left and right pair, parallel, slightly staggered three-quarter view, toes and heels visible.",
+        "가방": "One upright bag with complete handles and strap, realistic hardware.",
+        "모자": "One hat with natural volume, elevated three-quarter view.",
+    }.get(category, "One complete accessory with authentic materials, joints and closures.")
     prompt = (
         f"Studio product photograph of {color} {name} ({category}). "
-        "Single complete garment laid flat, front facing, sleeves fully visible. "
-        "Natural fabric texture, accurate construction and realistic stitching. "
+        f"{layout} Natural material texture and accurate construction. "
         f"Uniform solid {bg} background edge to edge, shadowless diffuse light. "
         "Center the whole silhouette with a clear margin on every side. "
         "No people, hanger, mannequin, props, extra garments, text or logos."
@@ -129,7 +153,11 @@ def _generate(images, prompt, width, height):
             if data["status"] == "Ready":
                 break
             if data["status"] not in ("Pending", "Processing", "Queued", "Generating"):
-                raise RuntimeError("FLUX generation stopped")
+                # 공급자 응답의 임의 본문이나 서명 URL을 로그에 남기지 않는다.
+                status = data["status"]
+                if status not in ("Request Moderated", "Content Moderated", "Error", "Failed", "Cancelled"):
+                    status = "unknown"
+                raise RuntimeError(f"FLUX generation stopped ({status})")
         else:
             raise TimeoutError("FLUX polling timed out")
         sample = data["result"]["sample"]
