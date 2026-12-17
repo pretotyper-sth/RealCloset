@@ -3,6 +3,7 @@ import unittest
 
 from PIL import Image
 
+from backend.app import look_fit
 from backend.app import look_references as references
 
 
@@ -35,7 +36,7 @@ class StudioReferenceTest(unittest.TestCase):
                 self.assertEqual(Counter(r['group'] for r in draws[i:i+20]), dict(front=16, angle=3, walk=1))
             self.assertFalse(any(a['group'] == b['group'] == 'walk' for a, b in zip(draws, draws[1:])))
             self.assertEqual({row['id'] for row in draws}, eligible)
-            self.assertEqual(len({r['pose_note'] for r in draws}), len({r['pose'] for r in draws}))
+            self.assertEqual(len({r['pose_note'] for r in draws}), len({(r['pose'], r['alternate']) for r in draws}))
             for group in ('front', 'angle', 'walk'):
                 ids = [r['id'] for r in draws if r['group'] == group]
                 count = len(set(ids))
@@ -44,15 +45,23 @@ class StudioReferenceTest(unittest.TestCase):
                     self.assertNotEqual(ids[count-1], ids[count])
 
     def test_front_poses_have_distinct_directions_for_each_stance(self):
-        for gender in ('m', 'f'):
-            draws = [references.choose_studio_reference(gender, 'a', '자연스럽게 서 있기') for _ in range(40)]
-            instructions = {r['pose']: r['pose_note'] for r in draws}
-            self.assertGreaterEqual(len(instructions), 8)
-            self.assertEqual(len(set(instructions.values())), len(instructions))
-            for label, note in instructions.items():
-                self.assertIn(references._STANCE[label], note)
-                self.assertIn('camera', note)
-        self.assertIn('both hands', instructions['hands in pockets'])
+        for gender, expected in [('m', 16), ('f', 26)]:
+            draws = [references.choose_studio_reference(gender, 'a', '자연스럽게 서 있기') for _ in range(60)]
+            self.assertEqual(len({r['pose_note'] for r in draws}), expected)
+            self.assertEqual(len({look_fit.pose_direction(r) for r in draws}), expected)
+            previous = None
+            variants = {}
+            for row in draws:
+                label = row['pose']
+                family, alternate = references._FRONT_VARIANTS[label]
+                self.assertNotEqual(family, previous)
+                previous = family
+                self.assertIn('camera', row['pose_note'])
+                self.assertIn(alternate if row['alternate'] else references._STANCE[label], row['pose_note'])
+                if label in variants:
+                    self.assertNotEqual(variants[label], row['alternate'])
+                variants[label] = row['alternate']
+                self.assertNotIn('Cross the ankles', look_fit.pose_direction(row))
 
     def test_manual_choices_do_not_consume_automatic_slots(self):
         for pose, group in [('자연스럽게 서 있기', 'front'), ('한 걸음 걷기', 'walk'), ('편안하게 기대기', 'angle')]:

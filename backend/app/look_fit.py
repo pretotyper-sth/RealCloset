@@ -31,12 +31,14 @@ def long_pants(item):
 
 def pose_direction(reference):
     # 포즈 사진의 바지와 밑단은 복사하지 않고 기존 포즈 순환은 유지한다.
+    if reference.get("alternate"):
+        return reference["pose_note"]
     stance = reference.get("pose")
     if stance == "hands in pockets":
         return ("Face the viewer. Let one thumb rest lightly at the front pocket with the other arm hanging loose. "
                 "Weight on the right leg, left shoe a half step forward, feet hip-width apart, toes nearly forward.")
     if stance == "ankles crossed":
-        return "Face the viewer. Stagger the feet slightly, one hand relaxed near a pocket, keep the hems separate."
+        return "Face the viewer. Rest both arms slightly behind the hips. Stagger the feet, turn the front toe out, keep the hems separate."
     return reference["pose_note"]
 
 
