@@ -4666,7 +4666,9 @@ def _model_look_subject(gender: str | None) -> str:
 
 
 def _model_look_prompt(gender: str | None) -> str:
-    return _model_identity_prompt(gender) + {"m": " The wearer must be an adult man.", "f": " The wearer must be an adult woman."}.get(_look_gender_key(gender), "") + " Use a simple seamless warm greige studio backdrop and matching matte floor (#D8D2C9), with broad even diffuse frontal light, no directional sunlight, no window patterns or wall shadows, no props, true garment colors and only a faint soft contact shadow directly under the shoes."
+    wearer = {"m": " The wearer must be an adult man.", "f": " The wearer must be an adult woman."}
+    return (_model_identity_prompt(gender) + wearer.get(_look_gender_key(gender), "")
+            + "\n" + look_fit.SNAP_FRAME + "\n" + look_fit.SNAP_LIGHT)
 
 
 def _model_identity_prompt(gender: str | None) -> str:
@@ -4813,7 +4815,7 @@ def _personal_look_body_note(height: str | None, weight: str | None) -> str:
         "Infer the less-visible cheek and eye naturally from the visible facial features. "
         "Do not copy its head yaw, roll, pitch, camera perspective, raised shoulder, hand near the face, clothes, background or portrait crop. "
         "Render the face, neck and body together as one coherent photograph, never a pasted face or a rigid head on a posed body. "
-        "Image 2 supplies only pose, expression, gaze, lighting and framing, not body shape. "
+        "Image 2 supplies a pose example, not body shape, lighting or camera distance. "
         "Use Image 2 for the body's relaxed weight shift, shoulders, arms and hands, while keeping the user's face naturally level and near-frontal. "
     )
     try:
@@ -4869,17 +4871,14 @@ def _model_look_prompt_with_reference(
 ) -> str:
     if personal:
         reference_lines = "Image 1 is facial-identity evidence only. Image 2 is the pose and look framing."
-        anatomy_reference = "Image 2"
         body_lines = _personal_look_body_note(height, weight)
     else:
         reference_lines = "Image 1 is the person and look framing."
-        anatomy_reference = "Image 1"
         body_lines = (
-            f"Use {anatomy_reference} as the body-proportion baseline, with one deliberate adjustment: "
-            "shorten the anatomical crotch-to-floor length by about 2% of the reference person's full height "
-            "(roughly 4% of leg length), keeping the head, torso width, and natural joints believable. "
-            "This is a body-proportion correction, not cropped trousers or shorter hems. "
+            "Use Image 1 as the body-proportion baseline. "
+            "Preserve the original head size, shoulder width, waistline and leg-to-torso ratio of Image 1. "
         )
+    pants = any(_category_key(i.get("category")) == "bottom" and look_fit.long_pants(i) for i in items)
     return (
         f"{reference_lines} Images after that are the outfit pieces. "
         + ({"m": "The wearer must be an adult man, matching the user gender setting. Never change the wearer to a woman. ", "f": "The wearer must be an adult woman, matching the user gender setting. Never change the wearer to a man. "}.get(_look_gender_key(gender), ""))
@@ -4892,26 +4891,19 @@ def _model_look_prompt_with_reference(
            "Follow Image 2's full-body pose when available; let the torso, arms and legs move naturally rather than locking them to Image 1. "
            "A front-facing face does not require a stiff, symmetric body; keep the head, neck and shoulders anatomically connected. "
            if personal else
-           f"Follow {anatomy_reference}'s relaxed pose, expression, gaze and camera angle; do not reset every outfit to a straight-on neutral standing pose. ") +
-        ("Use a light neutral grey seamless studio backdrop and matte floor in the #E3E3E1 color family. "
-         if personal else
-         "Replace the reference background with a simple seamless warm greige studio backdrop "
-         "and matching matte floor in the #D8D2C9 color family, smooth and visually quiet. ") +
-        "Use broad even diffuse frontal lighting, with no directional sunlight, window patterns, "
-        "light beams, mottled plaster texture or cast shadows on the wall or clothes. "
-        "Keep only a faint soft contact shadow directly under the shoes and no visible wall-floor seam. "
-        "Keep soft neutral light on the person, true garment colors, fabric detail and crisp separation. "
-        "Do not copy the reference studio background, use a blue-gray cast, add props or cast hard stripes across clothes. "
-        "Show natural skin texture, tactile knit fibers, washed denim and believable fabric folds, "
-        "without plastic skin, beauty-filter smoothing or CGI surfaces. "
-        "Frame the person slightly smaller: head-to-sole height around 78 to 80% of the image, "
-        "with about 11% clear space above the hair and 9% below the shoes. "
+           "Follow Image 1's relaxed pose, expression and gaze. ") +
+        f"\n{look_fit.SNAP_FRAME}\n{look_fit.SNAP_HANDS}\n"
+        f"{look_fit.SNAP_EXPRESSION}\n{look_fit.SNAP_LIGHT}\n"
+        "Preserve true garment colors. Do not copy the reference studio background. "
+        "No directional sunlight, window patterns or hard shadows on the wall or clothes. "
+        f"{look_fit.PRODUCT_DETAILS}\n"
+        + (look_fit.TROUSER_FIT + "\n" if pants else "") +
         "Do not add captions, watermarks, AI badges or reference-image branding. "
         "Preserve logos and lettering that actually belong to the supplied outfit pieces. "
         + body_lines +
         "Do not raise the waist or shrink the head to simulate longer legs; do not lengthen the legs, narrow the torso, or make a fashion-model silhouette. "
         "Keep a natural 7 to 7.5 head-height body, with the whole person at a relaxed scale and clear studio space above the hair and below the shoes. "
-        "Do not zoom in or crop the shoes.\n"
+        "Keep the crown and both shoes fully within the frame.\n"
         + _model_look_outfit_rules(items)
         + ("\nRequested pose and personalization: " + user_request if personal and user_request else "")
     )
@@ -5413,7 +5405,7 @@ def _garment_edit_images(items: list[dict[str, Any]], start_at: int = 2, *, limi
     return [f for f in got if f is not None]
 
 
-def _balance_studio_grey(img: Image.Image, *, warm_studio: bool = False) -> Image.Image:
+def _balance_studio_grey(img: Image.Image, *, warm_studio: bool = False, snap: bool = False) -> Image.Image:
     """양쪽 스튜디오와 연결된 밝은 배경만 맞춘다. 옷 내부와 접지 그림자는 보존한다."""
     w, h = img.size
     edge = max(1, w // 16)
@@ -5427,19 +5419,46 @@ def _balance_studio_grey(img: Image.Image, *, warm_studio: bool = False) -> Imag
     delta = ImageChops.lighter(ImageChops.lighter(r, g), b)
     # Flood only from the corners at reduced resolution, then protect edges at full resolution.
     red, green, blue = img.split()
-    chroma = ImageChops.subtract(ImageChops.lighter(red, ImageChops.lighter(green, blue)),
-                                 ImageChops.darker(red, ImageChops.darker(green, blue)))
-    # Include broad neutral wall shadows without desaturating skin or colored garments.
-    if warm_studio:
+    if warm_studio or snap:
         # 배경과 명도가 비슷해도 색 방향이 다른 셔츠와 피부는 제외한다.
         pr, pg, pb = plate.split()
+
         def channel_gap(a, b, c, d):
             return ImageChops.difference(ImageChops.subtract(a, b, offset=128),
                                          ImageChops.subtract(c, d, offset=128))
+
         gap = ImageChops.lighter(channel_gap(red, blue, pr, pb), channel_gap(green, blue, pg, pb))
-        distance = ImageChops.lighter(delta.point(lambda v: int(v * .64)), gap.point(lambda v: min(255, v * 4)))
+        if snap:
+            distance = ImageChops.lighter(delta, gap.point(lambda v: min(255, v * 3)))
+        else:
+            distance = ImageChops.lighter(delta.point(lambda v: int(v * .64)), gap.point(lambda v: min(255, v * 4)))
     else:
+        chroma = ImageChops.subtract(ImageChops.lighter(red, ImageChops.lighter(green, blue)),
+                                     ImageChops.darker(red, ImageChops.darker(green, blue)))
         distance = ImageChops.lighter(delta, chroma.point(lambda v: min(255, 2 * v)))
+    if snap:
+        small = distance.copy()
+        small.thumbnail((320, 400), Image.Resampling.BOX)
+        sw, sh = small.size
+        small = small.filter(ImageFilter.MedianFilter(3))
+        # 회색 종이의 미세한 톤 변화와 발밑의 부드러운 그림자를 경계로 오인하지 않는다.
+        tolerance = Image.new("L", (1, sh))
+        tolerance.putdata([round(10 + 19 * max(0, 1 - y / (.19 * sh), min(1, (y / sh - .76) / .11)))
+                           for y in range(sh)])
+        outside = ImageChops.subtract(small, tolerance.resize(small.size)).point(lambda v: 255 if not v else 0)
+        for corner in ((0, 0), (sw - 1, 0), (0, sh - 1), (sw - 1, sh - 1)):
+            if outside.getpixel(corner) == 255:
+                ImageDraw.floodfill(outside, corner, 128)
+        blend = outside.point(lambda v: 255 if v == 128 else 0).filter(ImageFilter.GaussianBlur(.8))
+        strength = distance.point(lambda v: min(242, max(0, (42 - v) * 12)))
+        floor = Image.new("L", (1, h))
+        floor.putdata([round(255 * min(1, max(0, (y / h - .78) / .1))) for y in range(h)])
+        shadow = distance.filter(ImageFilter.GaussianBlur(2)).point(lambda v: min(232, max(0, (26 - v) * 11)))
+        strength = Image.composite(shadow, strength, floor.resize(img.size))
+        mask = ImageChops.multiply(blend.resize(img.size, Image.Resampling.BILINEAR), strength)
+        sweep = Image.new("RGB", (1, 4))
+        sweep.putdata([(245, 244, 241), (240, 240, 238), (233, 233, 231), (237, 236, 233)])
+        return Image.composite(sweep.resize(img.size, Image.Resampling.BICUBIC), img, mask)
     small = distance.copy()
     small.thumbnail((200, 250), Image.Resampling.BOX)
     mask = small.point(lambda d: 255 if d < 45 else 0)
@@ -5462,7 +5481,7 @@ def _balance_studio_grey(img: Image.Image, *, warm_studio: bool = False) -> Imag
 
 
 def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False, match_grey: bool = False,
-                       warm_studio: bool = False) -> bytes:
+                       warm_studio: bool = False, snap: bool = False) -> bytes:
     img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
     # Off-white FLUX backgrounds can have a broad side shadow. Keep the camera axis fixed.
     if off_white or match_grey:
@@ -5481,7 +5500,9 @@ def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False, match_grey:
     w, h = img.size
     if match_grey and (y1 - y0 < 0.65 * h or x1 - x0 > 0.9 * w):
         return png_bytes
-    scale = min(1.08 if match_grey else 1.0, h * 0.80 / max(1, y1 - y0), w * 0.86 / max(1, x1 - x0))
+    # 스냅은 프레임 안에서 인물 전체를 균일 배율로 키운다. 신체 부위별 변형은 없다.
+    target, center, limit = (.92, .502, 1.24) if snap else (.80, .51, 1.08 if match_grey else 1.0)
+    scale = min(limit, h * target / max(1, y1 - y0), w * .86 / max(1, x1 - x0))
     if not match_grey and scale >= 0.999 and y0 >= h * 0.09 and y1 <= h * 0.92:
         return png_bytes
     feather = max(0, min(24, int(min(x0, y0, w - x1, h - y1) * scale / 2)))
@@ -5492,7 +5513,7 @@ def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False, match_grey:
         (max(1, round(w * scale)), max(1, round(h * scale))), Image.Resampling.LANCZOS,
     )
     left = round(w * 0.5 - (x0 + x1) * 0.5 * scale)
-    top = round(h * 0.51 - (y0 + y1) * 0.5 * scale)
+    top = round(h * center - (y0 + y1) * 0.5 * scale)
     canvas = Image.new("RGB", (w, h))
     canvas.paste(scaled, (left, top))
     _pad_look_edges(
@@ -5500,7 +5521,7 @@ def _frame_studio_look(png_bytes: bytes, *, off_white: bool = False, match_grey:
         min(w, left + scaled.width), min(h, top + scaled.height), feather=feather,
     )
     if match_grey:
-        canvas = _balance_studio_grey(canvas, warm_studio=warm_studio)
+        canvas = _balance_studio_grey(canvas, warm_studio=warm_studio, snap=snap)
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")
     return buf.getvalue()
@@ -5572,9 +5593,10 @@ def generate_model_look_image(
     ]
     use_lite = bool(denim)
     use_flux = not use_lite and flux_looks.configured()
-    trouser_fit = use_cast and composition_reference_png is None and any(
+    long_pants = any(
         _category_key(item.get("category")) == "bottom" and look_fit.long_pants(item) for item in items
     )
+    trouser_fit = use_cast and composition_reference_png is None and long_pants
     if use_lite:
         look_model, quality = lite_images.MODEL, "1K"
     elif use_cast or use_flux:
@@ -5586,13 +5608,12 @@ def generate_model_look_image(
     if pose:
         composition_tag += "-" + hashlib.sha256(pose.encode()).hexdigest()[:8]
     if use_cast:
-        version = "fit1" if trouser_fit or use_lite else "v2"
-        key = f"cast-grey-{version}-{look_model}-{hem_seed}-{cast_gender}-{composition_tag}-{REFERENCE_REV}"
+        key = f"cast-snap-v1-{look_model}-{hem_seed}-{cast_gender}-{composition_tag}-{REFERENCE_REV}"
     elif personal:
         identity_tag = hashlib.sha256(reference_png or b'').hexdigest()[:12]
-        key = f"model-greige-gender2-{hem_seed}-{cast_gender}-personal-body2-facepose1-{identity_tag}-{composition_tag}-{str(height or '').strip()}-{str(weight or '').strip()}-{look_model}-{quality}-{REFERENCE_REV}"
+        key = f"model-snap-v1-gender2-{hem_seed}-{cast_gender}-personal-body2-facepose1-{identity_tag}-{composition_tag}-{str(height or '').strip()}-{str(weight or '').strip()}-{look_model}-{quality}-{REFERENCE_REV}"
     else:
-        key = f"model-greige-gender2-{hem_seed}-{cast_gender}-{composition_tag}-{look_model}-{quality}-{REFERENCE_REV}"
+        key = f"model-snap-v1-gender2-{hem_seed}-{cast_gender}-{composition_tag}-{look_model}-{quality}-{REFERENCE_REV}"
     t0 = time.perf_counter()
     cached = (
         supabase_admin.table("generated_images")
@@ -5634,15 +5655,17 @@ def generate_model_look_image(
         if use_cast and cast_gender == "x":
             cast_gender = flux_looks.random_gender()
         composition = composition_reference_png
-        if composition is None and not (reference_png and not personal):
+        if (composition is None and not (reference_png and not personal)) or (personal and pose):
             studio_reference = choose_studio_reference(cast_gender, user_id, pose)
-            if studio_reference and not trouser_fit:
+            if studio_reference and composition is None and not trouser_fit:
                 composition = _image_bytes_to_png(studio_reference["path"].read_bytes())
-        pose_note = studio_reference["pose_note"] if studio_reference else ""
+        pose_note = ""
+        if studio_reference:
+            pose_note = look_fit.pose_direction(studio_reference) if long_pants else studio_reference["pose_note"]
         ref_meta = {"reference_id": studio_reference["id"] if studio_reference else None, "reference_rev": REFERENCE_REV}
         if use_cast:
             if trouser_fit:
-                pose_note = look_fit.pose_direction(studio_reference) if studio_reference else "Face the viewer, weight on one leg."
+                pose_note = pose_note or "Face the viewer, weight on one leg."
             elif not composition:
                 return None
             model_path = flux_looks.choose_model(cast_gender)
@@ -5719,10 +5742,7 @@ def generate_model_look_image(
         try:
             out = _remove_look_background_seams(out)
             out = _crop_look_to_card(out)
-            if personal or use_lite or (use_cast and model_path.stem == "m2"):
-                out = _frame_studio_look(out, match_grey=True, warm_studio=use_lite or (personal and use_flux))
-            else:
-                out = _frame_studio_look(out, off_white=True) if use_cast else _frame_studio_look(out)
+            out = _frame_studio_look(out, match_grey=True, warm_studio=use_lite, snap=True)
         except Exception as crop_exc:  # noqa: BLE001
             print(f"[model-look] crop skip: {crop_exc}", flush=True)
         out = stamp_look(out)

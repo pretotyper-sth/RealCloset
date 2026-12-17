@@ -83,6 +83,8 @@ class StudioLookPipelineTest(unittest.TestCase):
         self.assertEqual(meta['provider'], 'bfl')
         self.assertEqual(meta['cost_usd'], 0.011)
         self.assertEqual(meta['reference_id'], 'pose-a')
+        self.assertTrue(meta['cache_key'].startswith('cast-snap-v1-'))
+        self.assertIn('92%', flux.generate.call_args.args[1])
 
     def test_missing_shoe_photo_does_not_generate_partial_outfit(self):
         for personal in (False, True):
@@ -110,8 +112,27 @@ class StudioLookPipelineTest(unittest.TestCase):
         self.assertEqual(refs, [b'face', ns['choose_studio_reference'].return_value['path'].read_bytes.return_value, b'item'])
         self.assertIn('171 cm', prompt)
         self.assertIn('79 kg', prompt)
+        self.assertIn(look_fit.SNAP_FRAME, prompt)
+        self.assertIn(look_fit.SNAP_LIGHT, prompt)
         self.assertIn(flux.MODEL, ns['log_ai_usage'].call_args.args[3]['cache_key'])
         ns['openai_client'].with_options.assert_not_called()
+
+    def test_personal_studio_keeps_face_and_character_and_uses_selected_pose(self):
+        ns = pipeline_namespace()
+        flux = ns['flux_looks']
+        flux.MODEL = 'flux-3-image-klein'
+        flux.generate.return_value.png = studio_look(160, 200, (50, 20, 110, 180))
+        flux.generate.return_value.usage = {}
+        ns['_garment_edit_images'].return_value = [io.BytesIO(b'item')]
+        self.assertTrue(self.generate(ns, personal=True, reference_png=b'face',
+                                      composition_reference_png=b'character', pose='한 걸음 걷기'))
+        ns['choose_studio_reference'].assert_called_once_with('m', 'account-a', '한 걸음 걷기')
+        refs, prompt = flux.generate.call_args.args
+        self.assertEqual(refs, [b'face', b'character', b'item'])
+        self.assertIn('takes priority over the example pose. Custom stance.', prompt)
+        self.assertIn(look_fit.SNAP_HANDS, prompt)
+        self.assertIn(look_fit.SNAP_EXPRESSION, prompt)
+        self.assertIn(look_fit.SNAP_FRAME, prompt)
 
     def test_layered_cast_uses_lite_once_with_all_five_items(self):
         ns = pipeline_namespace()
@@ -160,6 +181,9 @@ class StudioLookPipelineTest(unittest.TestCase):
             self.assertEqual(refs[0], b'face' if personal else b'cast')
             self.assertEqual(len(refs), 3 if personal else 2)
             self.assertIn(f'denim in image {len(refs)}', prompt)
+            self.assertIn(look_fit.SNAP_FRAME, prompt)
+            self.assertIn(look_fit.SNAP_LIGHT, prompt)
+            self.assertIn(look_fit.TROUSER_FIT, prompt)
             if personal:
                 self.assertIn('164 cm', prompt)
                 self.assertIn('59 kg', prompt)
@@ -246,8 +270,11 @@ class StudioLookPipelineTest(unittest.TestCase):
                 ns['_frame_studio_look'] = MagicMock(return_value=framed)
                 ns['stamp_look'] = MagicMock(wraps=stamp_look)
                 self.assertEqual(self.generate(ns, **kwargs), 'https://example.test/look.png')
+                self.assertEqual(ns['_frame_studio_look'].call_args.kwargs,
+                                 dict(match_grey=True, warm_studio=False, snap=True))
                 ns['stamp_look'].assert_called_once_with(framed)
                 path, data, mime = ns['upload_bytes'].call_args.args
+                self.assertIn('/cast-snap-v1-' if cast else '/model-snap-v1-', path)
                 self.assertTrue(path.endswith('-wm1.png'))
                 self.assertEqual(mime, 'image/png')
                 self.assertEqual(data, stamp_look(framed))

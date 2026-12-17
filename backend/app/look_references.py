@@ -43,7 +43,7 @@ _STANCE = {
     "relaxed side stance": "Bend the forward knee slightly and rest the far hand near the waist.",
     "mid-step": "Step forward with the left foot, arms swinging naturally.",
     "walking three-quarter": "Step diagonally with the right foot, one hand near a pocket.",
-    "walking step": "Walk toward the lens with a gentle arm swing.",
+    "walking step": "Walk diagonally toward the right edge of the photograph, chest in a slight three-quarter view. Look back to camera. Place the leading heel to the right, trailing heel lifted to the left, clear space between the shoes. Let the arms swing gently.",
     "relaxed front stance": "Rest both arms by your sides, left foot turned slightly out, weight on the right leg.",
     "casual front stance": "Rest one thumb at a pocket opening, bend the opposite knee slightly.",
     "one hand in pocket": "Left hand in a trouser pocket, right arm down, left foot half a shoe ahead.",

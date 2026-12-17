@@ -1556,3 +1556,9 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 
 ## [2026-12-17] ingest | 정면 포즈 다양화와 04 셔츠 대조
 [[model-look-realism-2026-10]]에 정면 포즈 순환과 04 실호출 결과를 기록했다. 근거는 `backend/app/look_references.py:68`이다.
+
+## [2026-12-17] ingest | 0732725 이후 스냅 구도 비교
+[[model-look-realism-2026-10]]에 네 모델의 크기, 밝은 의류 보존, 대각선 걸음 실험을 기록했다. 근거는 `backend/app/main.py:5488`, `backend/app/flux_looks.py:60`이다.
+
+## [2026-12-17] ingest | 전체 전신 착장 스냅 적용과 기능별 AI 모델
+[[ai-model-routing]]에 서비스별 모델과 예외를 정리했다. [[model-look-realism-2026-10]]에 개인화 적용 범위와 저장 응답 재검증 결과를 기록했다. 근거는 `backend/app/main.py:5542`와 `backend/app/main.py:5742`다.

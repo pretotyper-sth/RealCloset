@@ -6,6 +6,35 @@ from statistics import median
 from PIL import Image
 
 
+# 기본 모델과 개인화 모두 같은 구도, 조명, 상품 기준으로 촬영한다.
+SNAP_FRAME = """Frame a single person standing close to camera, centered head to toe. The whole figure fills 92% of the height,
+a thin strip of air above the crown and below both soles. Level mid-torso camera, natural portrait-lens perspective.
+Keep head size, leg length and shoulder width true to the person. Move the camera closer to frame them."""
+
+SNAP_LIGHT = """Use a seamless, very light warm-neutral grey paper sweep merging into a matte floor. Broad diffused light
+slightly above camera left and white fill from the right, short feathered shadows directly at the soles.
+Neutral white balance on fabrics. Accurate dark tones, fine knit, stitching and natural creases in sharp focus.
+Clean unretouched skin, fine photographic grain, quiet contrast. No haze, halo, backdrop seam or set props."""
+
+SNAP_HANDS = """Keep hands apart on opposite sides of the body.
+No clasped or overlapping hands, folded arms, cuff adjustments or reaching across the torso."""
+
+SNAP_EXPRESSION = """Quiet, confident expression, a candid pause between movements. Keep the entire outfit readable."""
+
+TROUSER_FIT = """Stand tall without stretching. Leave space between the shoes. Respect the product cut from waist to hem,
+including its original leg opening. Fit the waistband at its natural rise. Let each leg hang in a clean
+line from the hip, with a single soft break where the hem meets the shoe. Avoid extra volume around
+the thighs, sagging at the seat, stacked creases or bunching over the shoes. Style the top neatly
+at its original length, without hiding the trouser line in excess fabric."""
+
+PRODUCT_DETAILS = """Match each product photograph exactly, including the collar,
+placket, pocket shape, buttons, weave, color, garment length, trouser rise, leg width and hem.
+Show both shoes clearly under natural hems. Copy the toe shape, upper construction, straps,
+stitching, tread and sole thickness from the footwear photo. Keep the same heel height and
+profile. No invented hardware, laces, platform soles or layers. Keep the studio totally blank,
+without text, numbers, measurement marks, borders or graphics."""
+
+
 def _description(item):
     meta = item.get("metadata")
     style = meta.get("style") if isinstance(meta, dict) else None

@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 import requests
 from PIL import Image
 
+from . import look_fit
+
 MODEL = "flux-3-image-klein"
 ROOT = Path(__file__).resolve().parents[1] / "assets" / "look-models"
 CAST = {gender: (ROOT / f"{gender}1.png", ROOT / f"{gender}2.png") for gender in ("f", "m")}
@@ -45,31 +47,21 @@ def prompt(gender, inventory, cast_id=None, pose_note="", *, trouser_fit=False):
             "of image 1. Keep the natural adult build. Never shrink the head or raise the waist."
         )
         posture = f"""A poised, relaxed Korean fashion lookbook stance. Shoulders open and relaxed. {pose_note}
-Stand tall without stretching. Leave space between the shoes. Respect the product cut from waist to hem,
-including its original leg opening. Fit the waistband at its natural rise. Let each leg hang in a clean
-line from the hip, with a single soft break where the hem meets the shoe. Avoid extra volume around
-the thighs, sagging at the seat, stacked creases or bunching over the shoes. Style the top neatly
-at its original length, without hiding the trouser line in excess fabric."""
+{look_fit.TROUSER_FIT}"""
         clothing = "Images 2 onward are the only clothing and footwear references. Ignore the clothing worn in image 1."
     else:
         posture = f"""Use image 2 for posture only. Follow its arm bends, hands and weight distribution, ignoring
 its face, styling, text, bags and backdrop. Do not repeat the pose of image 1.
 The following pose direction takes priority: {pose_note or "Follow the stance of image 2."}"""
         clothing = "Images 3 onward are the only clothing and footwear references. Ignore ALL clothes and shoes on the people in images 1 and 2."
-    return f"""One full-length editorial photograph of the same {person} as image 1.
+    return f"""One full-length studio street-style photograph of the same {person} as image 1.
+{look_fit.SNAP_FRAME}
 Image 1 alone defines the face, hairstyle, proportions and skin texture. Preserve the precise identity. {identity_note}
 {posture}
-Keep hands apart on opposite sides of the body.
-No clasped or overlapping hands, folded arms, cuff adjustments or reaching across the torso.
-{clothing} Match each product photograph exactly, including the collar,
-placket, pocket shape, buttons, weave, color, garment length, trouser rise, leg width and hem.
-Show both shoes clearly under natural hems. Copy the toe shape, upper construction, straps,
-stitching, tread and sole thickness from the footwear photo. Keep the same heel height and
-profile. No invented hardware, laces, platform soles or layers. Keep the studio totally blank,
-without text, numbers, measurement marks, borders or graphics.
-Match image 1’s smooth light neutral grey seamless studio and matte floor, broad soft frontal diffusion,
-faint contact at the soles only, subtle fine grain on skin and fabrics. Center the full figure
-with about a head of space above the hair and slightly less below the shoes.
+{look_fit.SNAP_HANDS}
+{clothing} {look_fit.PRODUCT_DETAILS}
+{look_fit.SNAP_EXPRESSION}
+{look_fit.SNAP_LIGHT}
 {inventory}"""
 
 

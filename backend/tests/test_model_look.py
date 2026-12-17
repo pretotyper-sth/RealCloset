@@ -7,7 +7,7 @@ from collections import deque
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
-from backend.app import worn_product
+from backend.app import look_fit, worn_product
 
 
 MAIN_PATH = Path(__file__).parents[1].joinpath("app/main.py")
@@ -54,7 +54,7 @@ def load():
         or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in CONSTS)
         or (isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") in CONSTS)
     ]
-    ns = {"Image": Image, "ImageChops": ImageChops, "ImageDraw": ImageDraw, "ImageFilter": ImageFilter, "io": io, "deque": deque, "Any": object, "worn_product": worn_product}
+    ns = {"Image": Image, "ImageChops": ImageChops, "ImageDraw": ImageDraw, "ImageFilter": ImageFilter, "io": io, "deque": deque, "Any": object, "worn_product": worn_product, "look_fit": look_fit}
     exec(compile(ast.Module(body=body, type_ignores=[]), "<model-look>", "exec"), ns)
     return ns
 
@@ -85,7 +85,8 @@ class ModelLookPromptTest(unittest.TestCase):
     def test_fallback_prompt_is_minimal(self):
         prompt = self.ns['_model_look_prompt']("남성")
         self.assertTrue(prompt.startswith("Return one photorealistic full-body lookbook image."))
-        self.assertIn("#D8D2C9", prompt)
+        self.assertIn(look_fit.SNAP_FRAME, prompt)
+        self.assertIn(look_fit.SNAP_LIGHT, prompt)
 
     def test_look_prompt_single_image_swap(self):
         src = MAIN_PATH.read_text()
@@ -95,7 +96,7 @@ class ModelLookPromptTest(unittest.TestCase):
         self.assertIn("남자 코디 레퍼런스.png", src)
         self.assertIn("여자 코디 레퍼런스.png", src)
         self.assertIn("model-id-v11-", src)
-        self.assertIn("model-greige-gender2-", src)
+        self.assertIn("model-snap-v1-gender2-", src)
         self.assertIn("look-identity", src)
         self.assertIn("01-default-reference.png", src)
         self.assertIn("02-default-look-reference.png", src)
@@ -125,8 +126,8 @@ class ModelLookPromptTest(unittest.TestCase):
         self.assertIn("same person", prompt)
         self.assertIn("do not lengthen the legs", prompt)
         self.assertIn("7 to 7.5 head-height", prompt)
-        self.assertIn("shorten the anatomical crotch-to-floor length by about 2%", prompt)
-        self.assertIn("not cropped trousers or shorter hems", prompt)
+        self.assertNotIn("shorten the anatomical", prompt)
+        self.assertIn("leg-to-torso ratio of Image 1", prompt)
         self.assertNotIn("Requested mood", prompt)
         self.assertNotIn("COMPOSITION", prompt)
 
@@ -240,18 +241,42 @@ class ModelLookPromptTest(unittest.TestCase):
         self.assertIn("블랙 벨트", prompt)
         self.assertIn("Wear only these listed items", prompt)
 
-    def test_personal_looks_use_neutral_grey_and_keep_diffuse_lighting(self):
+    def test_profile_and_explicit_references_share_snap_framing_and_material_detail(self):
         for personal in (False, True):
             prompt = self.ns['_model_look_prompt_with_reference']("남성", [], personal=personal)
-            self.assertIn("#E3E3E1" if personal else "#D8D2C9", prompt)
-            self.assertIn("broad even diffuse frontal lighting", prompt)
-            self.assertIn("no directional sunlight", prompt)
-            self.assertIn("cast shadows on the wall or clothes", prompt)
-            self.assertNotIn("daylight enter from one side", prompt)
+            self.assertIn("92%", prompt)
+            self.assertNotIn("78 to 80%", prompt)
+            self.assertIn("warm-neutral grey paper", prompt)
+            self.assertIn("Broad diffused light", prompt)
+            self.assertIn("No directional sunlight", prompt)
+            self.assertIn("hard shadows on the wall or clothes", prompt)
             self.assertIn("true garment colors", prompt)
             self.assertIn("Do not copy the reference studio background", prompt)
-            self.assertNotIn("cool pale-gray seamless studio backdrop", prompt)
-            self.assertIn("78 to 80%", prompt)
+            self.assertIn("sole thickness", prompt)
+            self.assertNotIn(look_fit.TROUSER_FIT, prompt)
+
+    def test_snap_frames_the_whole_person_without_lengthening_legs(self):
+        for top, bottom in [(20, 179), (7, 193)]:
+            source = studio_look(160, 200, (58, top, 101, bottom))
+            result = self.ns['_frame_studio_look'](source, match_grey=True, snap=True)
+            img = Image.open(io.BytesIO(result)).convert('RGB')
+            x0, y0, x1, y1 = img.convert('L').point(lambda v: 255 if v < 135 else 0).getbbox()
+            self.assertAlmostEqual(y0, 8, delta=1)
+            self.assertAlmostEqual(y1, 192, delta=1)
+            self.assertAlmostEqual((x1-x0)/(y1-y0), 44/(bottom-top+1), delta=.012)
+            self.assertEqual(img.getpixel((80, 100)), (28, 42, 72))
+
+    def test_snap_keeps_pale_fabrics_and_shoe_contact(self):
+        img = Image.new("RGB", (400, 500), (225, 221, 218))
+        img.paste((190, 195, 210), (130, 70, 270, 205))
+        img.paste((241, 234, 235), (140, 205, 260, 360))
+        img.paste((220, 215, 217), (155, 248, 231, 268))
+        img.paste((120, 120, 120), (170, 470, 245, 482))
+        for warm in (True, False):
+            out = self.ns['_balance_studio_grey'](img, snap=True, warm_studio=warm)
+            for point in [(180, 110), (190, 219), (200, 260), (198, 478)]:
+                self.assertEqual(out.getpixel(point), img.getpixel(point))
+            self.assertGreater(out.getpixel((15, 20))[0], 240)
 
     def test_personal_framing_and_backdrop(self):
         for top, bottom in [(4, 194), (24, 176)]:
@@ -454,14 +479,14 @@ class ModelLookPromptTest(unittest.TestCase):
         self.assertNotIn("face_bytes", src)
         self.assertIn('_look_gender_key', src)
         self.assertIn("OPENAI_IMAGE_QUALITY_LOOK", src)
-        self.assertIn("model-greige-gender2-", src)
+        self.assertIn("model-snap-v1-gender2-", src)
         self.assertNotIn("_smooth_look_backdrop", src)
         self.assertIn("OPENAI_IMAGE_MODEL_LOOK", src)
         self.assertNotIn("_flatten_look_plate", src)
         self.assertNotIn("_normalize_look_background", src)
         self.assertIn("_remove_look_background_seams(out)", src)
         self.assertIn("_crop_look_to_card(out)", src)
-        self.assertIn("_frame_studio_look(out)", src)
+        self.assertIn("_frame_studio_look(out, match_grey=True, warm_studio=use_lite, snap=True)", src)
         looks_src = MAIN_PATH.read_text()
         start = looks_src.index("def live_coordinate_looks")
         end = looks_src.index("\ndef ", start + 1)
