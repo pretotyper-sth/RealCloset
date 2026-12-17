@@ -58,6 +58,29 @@ def test_one_paid_post_and_no_secret_on_download(api):
     assert 'headers' not in get.call_args.kwargs
 
 
+@pytest.mark.parametrize("light,plate", [(True, "neutral gray"), (False, "pure white")])
+def test_wish_product_is_square_text_only(api, light, plate):
+    post, get = api
+    raw = io.BytesIO()
+    Image.new("RGB", (1024, 1024)).save(raw, "JPEG")
+    get.side_effect = [response(dict(status="Ready", result=dict(sample="https://cdn.example.com/cut"))),
+                       Mock(content=raw.getvalue())]
+    result = flux.generate_wish("가디건", "아이보리" if light else "네이비", "상의", light)
+    post.assert_called_once()
+    payload = post.call_args.kwargs["json"]
+    assert "images" not in payload
+    assert plate in payload["prompt"] and "가디건" in payload["prompt"]
+    assert payload["width"] == payload["height"] == 1024
+    assert Image.open(io.BytesIO(result.png)).size == (1024, 1024)
+    assert "headers" not in get.call_args.kwargs
+
+
+def test_cast_still_requires_references(api):
+    with pytest.raises(ValueError):
+        flux.generate([], "outfit")
+    api[0].assert_not_called()
+
+
 def test_reject_untrusted_poll_location(api):
     post, get = api
     post.return_value = response(dict(polling_url="https://api.bfl.ai.example.org"))

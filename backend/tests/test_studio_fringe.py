@@ -94,6 +94,55 @@ class StudioFringeTest(unittest.TestCase):
         self.assertIsNotNone(raw)
         return Image.open(io.BytesIO(raw)).convert("RGBA")
 
+    def test_opaque_light_garment_can_use_neutral_gray_plate(self):
+        img = Image.new("RGBA", (240, 260), (198, 197, 197))
+        ImageDraw.Draw(img).polygon([(60, 26), (180, 26), (202, 228), (38, 228)], fill="ivory")
+        cut = self.ns["_studio_cutout_from_image"]
+        self.assertIsNone(cut(img.copy()))
+        out = Image.open(io.BytesIO(cut(img, light_on_gray=True)))
+        self.assertEqual(out.getpixel((120, 180)), (255, 255, 240, 255))
+        self.assertEqual(out.getpixel((15, 120))[3], 0)
+
+    def test_light_knit_on_gray_keeps_weave_and_discards_contact_shadow(self):
+        img = Image.new("RGBA", (240, 260), (157, 154, 149))
+        d = ImageDraw.Draw(img)
+        d.rectangle((40, 36, 210, 242), fill=(100, 99, 97))
+        d.rectangle((40, 30, 200, 230), fill=(241, 231, 218))
+        d.line((120, 30, 120, 160), fill=(110, 98, 85))
+        out = Image.open(io.BytesIO(self.ns["_studio_cutout_from_image"](img, light_on_gray=True)))
+        self.assertEqual(out.getpixel((out.width // 2, 65)), (110, 98, 85, 255))
+        self.assertLessEqual(out.getchannel("A").getbbox()[3] - out.getchannel("A").getbbox()[1], 206)
+
+    def test_low_contrast_gray_is_not_a_safe_plate(self):
+        img = Image.new("RGBA", (240, 260), (198, 197, 197))
+        ImageDraw.Draw(img).rectangle((40, 30, 200, 230), fill=(210, 210, 210))
+        self.assertIsNone(self.ns["_studio_cutout_from_image"](img, light_on_gray=True))
+
+    def test_trousers_have_a_real_gap_between_the_legs(self):
+        img = Image.new("RGBA", (260, 300), "white")
+        d = ImageDraw.Draw(img)
+        d.rectangle((50, 20, 210, 280), fill="navy")
+        d.polygon([(130, 95), (95, 285), (165, 285)], fill="white")
+        cut = self.ns["_studio_cutout_from_image"]
+        self.assertIsNone(cut(img.copy()))
+        out = Image.open(io.BytesIO(cut(img.copy(), trousers=True)))
+        self.assertEqual(out.getpixel((out.width // 2, 195))[3], 0)
+        for point in [(out.width // 2, 60), (45, 220), (out.width - 45, 220)]:
+            self.assertEqual(out.getpixel(point)[3], 255)
+        # 원단이 허리까지 크게 손상된 경우는 여전히 거부한다.
+        d.rectangle((86, 20, 174, 282), fill="white")
+        self.assertIsNone(cut(img, trousers=True))
+
+    def test_unfolded_shirt_keeps_white_print_near_the_cuff(self):
+        img = Image.new("RGBA", (300, 300), "white")
+        d = ImageDraw.Draw(img)
+        d.rectangle((40, 30, 260, 270), fill=(80, 65, 60))
+        d.rectangle((44, 95, 59, 110), fill="white")
+        raw = self.ns["_studio_cutout_from_image"](img, preserve_print=True)
+        out = Image.open(io.BytesIO(raw))
+        x, y, _, _ = out.getchannel("A").point(lambda a: 255 if a >= 128 else 0).getbbox()
+        self.assertEqual(out.getpixel((x + 12, y + 72)), (255, 255, 255, 255))
+
     def test_synthetic_dark_garment_has_no_plate_halo(self):
         out = self.cut(dark_on_plate_with_ringing())
         self.assertEqual(light_near_transparent(out), 0)

@@ -1505,3 +1505,27 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 ## [2026-12-17] update | 기본·개인화 AI 착장 로고 확정
 
 [기본 착장](model-look-realism-2026-10.md)과 [개인화 착장](personal-model-look.md)에 최종 파일의 로고 규격과 적용 범위를 기록했다.
+
+## [2026-12-17] ingest | FLUX 상품 추출과 추천 의류 비교
+[studio-cutout-fringe](studio-cutout-fringe.md)에 착장 재추출 7장, 단독 상품 1장, 추천 의류 2장과 배경색 비교 결과를 기록했다. 기존 추출 방식과 카드 배경을 유지하고 추천 상의·아우터에 FLUX를 적용했다. 근거는 `backend/app/main.py:9360`, `backend/app/flux_looks.py:79`다.
+
+## [2026-12-17] ingest | 상품 추출 v15 원본 보존
+[studio-cutout-fringe](studio-cutout-fringe.md)에 투명 원본 재사용, 배경 분리와 착장 영역 표시 검증을 기록했다. 재추출 시 썸네일도 갱신한다. 근거는 `backend/app/product_mask.py:95`와 `backend/app/main.py:7688`이다.
+
+## [2026-12-17] ingest | 착장 사진만 정면 상품컷 복원
+[studio-cutout-fringe](studio-cutout-fringe.md)에 v16 분기와 검수 결과를 기록했다. 단독 상품 10장 일치와 착장 4장 재생성을 확인했다. 근거는 `7dd528c`, `backend/app/worn_product.py:11`이다.
+
+## [2026-12-17] ingest | 착장 속 신발은 원본에서만 추출
+[studio-cutout-fringe](studio-cutout-fringe.md)에 v17 신발 분기, 원본 RGB와 밑창 경계 검수 결과를 기록했다. 근거는 `backend/app/worn_product.py:8`과 `backend/app/product_mask.py:105`다.
+
+## [2026-12-17] ingest | 착장 신발의 원본 보존과 가림 보완
+[studio-cutout-fringe](studio-cutout-fringe.md)에 v18 신발 가림 분기와 로퍼·앵클부츠 비교 결과를 기록했다. 근거는 `backend/app/shoe_completion.py:27`과 `backend/app/main.py:2632`다.
+
+## [2026-12-17] ingest | 착장 신발을 한 켤레의 상품컷으로 재구성
+[studio-cutout-fringe](studio-cutout-fringe.md)에 v19 추출 방식과 로퍼·부츠 대조 결과를 기록했다. 근거는 `backend/app/shoe_completion.py:4`와 `backend/app/main.py:2615`다.
+
+## [2026-12-17] ingest | 착장 신발 자동 분류 비교
+[studio-cutout-fringe](studio-cutout-fringe.md)에 Gemini 대체 분류와 FLUX 결과 7장, 하단 확대의 한계를 기록했다. 분류와 추출은 `backend/app/main.py:1332`, `backend/app/main.py:6520` 참조.
+
+## [2026-12-17] ingest | 착장 전신과 신발 확대 동시 분석
+[studio-cutout-fringe](studio-cutout-fringe.md)에 두 이미지를 한 요청으로 분류한 결과와 문제 사례 2건의 FLUX 비교를 기록했다. 근거는 `backend/app/main.py:683`과 `backend/app/shoe_completion.py:30`이다.

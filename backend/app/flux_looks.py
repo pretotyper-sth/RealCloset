@@ -1,4 +1,4 @@
-"""REALCLOSET 대표 모델 착장 전용. FLUX 운영 중 유지, 대체 시 제거."""
+"""REALCLOSET 대표 모델 착장과 추천 의류 생성. FLUX 운영 중 유지, 대체 시 제거."""
 import base64
 import io
 import os
@@ -71,12 +71,43 @@ class Result:
 
 
 def generate(images, prompt):
-    key = os.getenv("BFL_API_KEY", "").strip()
-    if not key or not 2 <= len(images) <= 10:
+    if not 2 <= len(images) <= 10:
         raise ValueError("Missing FLUX configuration or references")
+    return _generate(images, prompt, 928, 1152)
+
+
+def generate_wish(name, color, category, light):
+    """원본 상품이 없는 추천 의류만. 사용자 사진이나 옷장 데이터는 보내지 않는다."""
+    bg = "medium neutral gray #BBBBBB" if light else "pure white"
+    prompt = (
+        f"Studio product photograph of {color} {name} ({category}). "
+        "Single complete garment laid flat, front facing, sleeves fully visible. "
+        "Natural fabric texture, accurate construction and realistic stitching. "
+        f"Uniform solid {bg} background edge to edge, shadowless diffuse light. "
+        "Center the whole silhouette with a clear margin on every side. "
+        "No people, hanger, mannequin, props, extra garments, text or logos."
+    )
+    return _generate([], prompt, 1024, 1024)
+
+
+def mark_product(image, prompt, width, height):
+    """상품 경계를 찾기 위한 표식용 한 장. 이 응답을 상품 사진으로 저장하지 않는다."""
+    return _generate([image], prompt, width, height)
+
+
+def unfold_product(image, prompt):
+    """착장 사진 한 장에서 의류 정면 또는 신발 한 쌍의 상품컷을 만든다."""
+    return _generate([image], prompt, 1024, 1024)
+
+
+def _generate(images, prompt, width, height):
+    key = os.getenv("BFL_API_KEY", "").strip()
+    if not key:
+        raise ValueError("Missing FLUX configuration")
     headers = {"x-key": key}
-    payload = dict(images=[base64.b64encode(b).decode() for b in images],
-                   prompt=prompt, width=928, height=1152, output_format="jpeg")
+    payload = dict(prompt=prompt, width=width, height=height, output_format="jpeg")
+    if images:
+        payload["images"] = [base64.b64encode(b).decode() for b in images]
     try:
         response = requests.post(f"https://api.bfl.ai/v1/{MODEL}", headers=headers,
                                  json=payload, timeout=45, allow_redirects=False)
@@ -107,7 +138,7 @@ def generate(images, prompt):
         image = requests.get(sample, timeout=30, allow_redirects=False)
         image.raise_for_status()
         with Image.open(io.BytesIO(image.content)) as im:
-            if im.size != (928, 1152):
+            if im.size != (width, height):
                 raise ValueError("Unexpected FLUX image size")
             buf = io.BytesIO()
             im.convert("RGB").save(buf, format="PNG")

@@ -40,7 +40,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 from pydantic import BaseModel
 from supabase import Client, create_client
 
-from . import flux_looks
+from . import flux_looks, product_mask, shoe_completion, worn_product
 from .look_branding import stamp_look
 from .look_references import REFERENCE_REV, choose_studio_reference
 
@@ -677,14 +677,26 @@ def read_image_as_png_bytes(path: str, max_side: int = 1024) -> bytes:
     return out.getvalue()
 
 
-def image_to_data_url(path: str, max_side: int = 768) -> str:
-    # 분류(비전)용: 작은 JPEG로 보내 업로드·처리를 빠르게. (분류엔 고해상도 불필요)
-    image = _pick_hero_panel(Image.open(path).convert("RGB"))
+def _vision_jpeg(image: Image.Image, max_side: int = 768) -> str:
     if max(image.size) > max_side:
         image.thumbnail((max_side, max_side))
     out = io.BytesIO()
     image.save(out, format="JPEG", quality=80)
     return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def _classification_content(path: str, prompt: str, hint: str) -> list[dict]:
+    with Image.open(path) as photo:
+        image = _pick_hero_panel(photo.convert("RGB"))
+    # 분류용 축소 전에 자른다. 확대 영역 밖의 발도 전체 사진에서 볼 수 있어야 한다.
+    detail = shoe_completion.footwear_detail(image, hint)
+    if detail is not None:
+        prompt += shoe_completion.DUAL_VIEW_INSTRUCTIONS
+    content = [{"type": "text", "text": prompt},
+               {"type": "image_url", "image_url": {"url": _vision_jpeg(image)}}]
+    if detail is not None:
+        content.append({"type": "image_url", "image_url": {"url": _vision_jpeg(detail, 640)}})
+    return content
 
 
 # ---- 요금제 · 크레딧 ------------------------------------------------------------
@@ -1412,22 +1424,23 @@ def classify_item(path: str, extract_hint: str = "", user_id: str | None = None)
   가방(백팩·크로스백·클러치 등)은 반드시 bag. 모자(캡·버킷햇·비니 등)는 반드시 hat.
   벨트·시계·주얼리·스카프·장갑·양말·선글라스 등 나머지 소품은 misc.
   신발·슬리퍼·쪼리·스니커·샌들이면 반드시 shoes.
-- 신발이 한 쌍으로 찍혀 있어도 아이템은 1개(신발 카테고리)로 본다. name에는 '슬리퍼'처럼 제품명만.
+- 신발이 한 쌍으로 찍혀 있어도 아이템은 1개(신발 카테고리)로 본다. name에는 보이는 색·소재·제품명만 쓴다.
 - has_text_logo: 가슴·등·소매 등 원단 겉면에 읽을 수 있는 브랜드명·슬로건(글자 3자 이상)이 크게 인쇄·자수된 경우만 true.
   false로 둘 것: 안쪽 목·허리의 브랜드 라벨/택, 작은 모노그램/이니셜 1~2자, 케어라벨·사이즈택, 추상 마크(글자 없음), 가격표·워터마크·UI, 애매하면 false.
 - logo_text: has_text_logo가 true일 때만 원문 철자 (예: "IAB STUDIO"). 아니면 "".
 - seasons: 원단 두께·소재·기장·보온성으로 판단. 반팔/린넨/메시 → summer. 니트/코듀로이/기모 → winter.
   쪼리·슬리퍼·샌들·슬라이드·플립플랍은 summer만. 얇은 셔츠·가디건처럼 여러 계절에 걸치면 2개까지. 판단하기 애매하면 빈 배열 [].
 - is_fashion_item이 false여도 JSON 형식은 유지하되 name은 짧은 설명(예: "고양이 사진"), category는 misc.
-촬영 형태(옷장 카드를 정면 상품컷으로 통일하는 데 쓰인다):
+촬영 형태(원본에서 옷의 경계를 분리하는 데 쓰인다):
 - shot: product = 사람 없이 옷만 있는 상품컷·플랫레이. worn = 사람이 입거나 들고 있음(마네킹 포함).
   detail = 원단·디테일 부분 확대라 아이템 전체 형태가 안 보임.
+- 신발을 신은 사진도 worn이다. style.subtype에는 앞코·여밈·목 높이로 구별할 수 있는 종류를 적는다(페니 로퍼, 처카 부츠 등). 불확실하면 상위 종류만 쓴다.
 - angle: 주 아이템을 보는 방향. shot이 product이면 앞판이 보이면 front.
   살짝 기울거나 좌우가 조금 비대칭인 상품컷도 front다. 완전히 옆모습일 때만 side.
   front = 앞판이 보이고 아이템 전체 실루엣이 드러남.
   side = 측면 프로파일(한쪽 소매만, 옆선이 실루엣, 앞판이 거의 안 보임) 또는 착장 3/4 사선.
   back = 뒷면(등판·뒤포켓 위주). unclear = 접혀 있거나 가려져 방향 판단 불가.
-- front_ok: 이 사진만 보고 '정면에서 본 이 아이템의 상품컷'을 그려낼 수 있는지.
+- front_ok: 사진에서 이 아이템의 주요 형태와 경계를 구별할 수 있는지.
   true: 아이템 전체 실루엣과 색·패턴·주요 디테일이 충분히 보인다 (측면·착장이어도 형태가 파악되면 true).
   false: 심하게 가려짐·잘림, 너무 어둡거나 흐림, 부분 확대뿐, 겹쳐 접혀 형태 불명 — 정면 모습을 지어내야 하는 수준.
 스타일 속성(style) — 사용자에게 보이지 않고 코디를 짤 때만 쓰는 값이다. 이름에 안 적혀 있어도 이미지로 판단해서 채운다:
@@ -1439,15 +1452,14 @@ def classify_item(path: str, extract_hint: str = "", user_id: str | None = None)
 - details: 코디 판단에 영향을 주는 것만 (예: "카고 포켓", "크롭 기장", "광택 소재"). 없으면 [].
 """
     try:
-        response = call_ai(user_id, "classify", _vision_client().chat.completions.create, metadata={"hint": bool(extract_hint)},
+        content = _classification_content(path, prompt, hint)
+        response = call_ai(user_id, "classify", _vision_client().chat.completions.create,
+            metadata={"hint": bool(extract_hint), "footwear_detail": len(content) == 3},
             model=OPENAI_CLASSIFY_MODEL,
             messages=[
                 {
                     "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": image_to_data_url(path)}},
-                    ],
+                    "content": content,
                 }
             ],
             response_format={"type": "json_object"},
@@ -1524,51 +1536,13 @@ def _significant_garment_logo(has_text_logo: bool, logo_text: str) -> bool:
     return len(chars) >= 3
 
 
-def detect_garment_text(path: str, user_id: str | None = None) -> dict[str, Any]:
-    """옷 표면 인쇄/자수 텍스트·로고만 감지 (분류 메타에 없을 때 재추출·교체용)."""
-    empty = {"has_text_logo": False, "logo_text": ""}
-    if not openai_client or AI_TEST_MODE:
-        return empty
-    prompt = """이 이미지의 주요 옷에 '읽을 수 있는 브랜드명·슬로건'이 크게 인쇄/자수되어 있는지 보세요.
-true 조건: 가슴·등·소매 등 원단 겉면에 눈에 띄는 글자 3자 이상 (예: IAB STUDIO, NIKE).
-false 조건: 안쪽 목·허리 브랜드 라벨/택, 작은 이니셜, 케어라벨, 사이즈택, 글자 없는 마크, 가격표/워터마크/UI, 애매함.
-JSON만 응답:
-{"has_text_logo": false, "logo_text": ""}
-logo_text는 true일 때만 원문 철자, 아니면 "".
-"""
-    try:
-        response = call_ai(user_id, "detect_text", _vision_client().chat.completions.create, metadata={},
-            model=OPENAI_CLASSIFY_MODEL,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": image_to_data_url(path)}},
-                    ],
-                }
-            ],
-            response_format={"type": "json_object"},
-            temperature=0,
-        )
-        data = json.loads(response.choices[0].message.content or "{}")
-        logo_text = str(data.get("logo_text") or "").strip()[:80]
-        has_logo = _significant_garment_logo(bool(data.get("has_text_logo")), logo_text)
-        return {
-            "has_text_logo": has_logo,
-            "logo_text": logo_text if has_logo else "",
-        }
-    except Exception:
-        return empty
-
-
 # 스튜디오/순백 판으로 보이는 밝은 배경 → 투명 처리 (코디 합성 시 카드처럼 안 보이게)
 _STUDIO_BG = (243, 243, 241)  # #F3F3F1 — 이전에 굽던 연회색도 제거 대상
 _RIM_DEPTH = 7  # 스튜디오 컷 경계 띠를 연속 알파로 되찾는 최대 깊이(px)
 _ALPHA_RAMP = 110  # 알파 재임계 램프 폭 — 좁으면 계단이 남고, 넓으면 테두리가 번진다
 _BLEED_DEPTH = 8  # 리샘플 보간 커널이 닿는 범위를 덮을 만큼 원단 색을 투명 쪽으로 번지게
 _BG_NORM_VERSION = "cutout_v11"  # v11: 레터박스 트리밍 + 불투명 결과도 스튜디오 컷아웃
-_EXTRACTION_PROFILE = "extract_v14"  # v14: 어두운 상품컷 JPEG 링잉 헤일로 제거
+_EXTRACTION_PROFILE = "extract_v19"  # 착장 신발은 한 쌍의 상품컷으로 재구성한다.
 _FRINGE_MAX_STEPS = 16  # 어두운 옷 실루엣의 판색 혼합대를 배경으로 흡수하는 최대 깊이(px)
 
 # 추출 컷 정규화 캔버스: 경로·모델마다 여백이 제각각이라 카드 크기가 들쭉날쭉해지는 것 방지.
@@ -1811,6 +1785,8 @@ def finalize_cutout(
             # 밝은 원단은 판과 구분이 안 돼 넓히면 옷이 지워진다. 그 외에는 AI가 깔아 둔
             # 옅은 그림자까지 배경으로 본다.
             tol_boost=0 if protect_light_garment else 16,
+            light_on_gray=protect_light_garment,
+            trousers=category == "bottom",
         )
     except Exception:  # noqa: BLE001
         studio = None
@@ -1903,7 +1879,7 @@ def _open_source_image(path: str) -> Image.Image:
     return _trim_letterbox(Image.open(io.BytesIO(read_image_as_png_bytes(path))).convert("RGBA"))
 
 
-def _border_bg_stats(img: Image.Image) -> tuple[bool, tuple[int, int, int], float]:
+def _border_bg_stats(img: Image.Image, *, light_on_gray: bool = False) -> tuple[bool, tuple[int, int, int], float]:
     """테두리 픽셀 분석: (스튜디오 판으로 볼 수 있는지, 대표 배경색, 국소 편차 p90).
 
     예전 판정은 테두리 샘플의 97%가 중앙값 ±10 안에 들 것을 요구했다. 실제
@@ -1934,7 +1910,13 @@ def _border_bg_stats(img: Image.Image) -> tuple[bool, tuple[int, int, int], floa
     smooth = local <= 8 and steps[-1] <= 42
     # 밝은 판만 대상 (어두운 배경은 옷과 구분이 어려워 AI 경로 유지)
     bright = min(med) >= 216 and (max(med) - min(med)) <= 20
-    return (smooth and bright), med, local
+    # 흰 원단용으로 생성된 무채색 판만 허용한다. 원본 사진의 판정 기준은 유지한다.
+    # samples는 맞은편 변을 번갈아 담으므로 완만한 좌우 명도차도 local에 포함된다.
+    neutral_gray = (
+        light_on_gray and 140 <= min(med) < 216 and max(med) - min(med) <= 8
+        and local <= 22 and steps[-1] <= 32
+    )
+    return (smooth and bright) or neutral_gray, med, local
 
 
 def _estimate_plate(rgb: Image.Image) -> Image.Image:
@@ -2172,7 +2154,7 @@ def _repair_rim_colors(px: Any, rim: list[tuple[int, int]], w: int, h: int) -> N
                 frontier.append((nx, ny))
 
 
-def studio_product_cutout(path: str) -> bytes | None:
+def studio_product_cutout(path: str, *, image: Image.Image | None = None, category: str | None = None) -> bytes | None:
     """밝고 균일한 스튜디오 배경의 '흰/밝은 옷 상품컷'은 AI 재생성 없이
     원본 픽셀 그대로 배경만 제거한다.
 
@@ -2203,13 +2185,16 @@ def studio_product_cutout(path: str) -> bytes | None:
     퍼뜨려(color repair) 채운다.
     """
     try:
-        img = _open_source_image(path)
-    except Exception:
+        img = image if image is not None else _open_source_image(path)
+    except OSError:
         return None
-    return _studio_cutout_from_image(img)
+    return _studio_cutout_from_image(img, light_on_gray=True, trousers=category == "bottom")
 
 
-def _studio_cutout_from_image(img: Image.Image, tol_boost: int = 0) -> bytes | None:
+def _studio_cutout_from_image(
+    img: Image.Image, tol_boost: int = 0, *, light_on_gray: bool = False, trousers: bool = False,
+    preserve_print: bool = False,
+) -> bytes | None:
     """studio_product_cutout의 본체. 이미 열려 있는(그리고 레터박스를 걷어낸) 이미지용.
 
     AI가 만들어 준 불투명 결과(투명 배경을 지원하지 않는 모델)도 같은 알고리즘으로
@@ -2221,7 +2206,7 @@ def _studio_cutout_from_image(img: Image.Image, tol_boost: int = 0) -> bytes | N
     옷으로 남고, 임계선을 오가며 픽셀이 번갈아 지워져 체크무늬처럼 보였다.
     밝은 원단은 이 값을 올리면 옷이 지워질 수 있으므로 호출부에서 0을 준다.
     """
-    clean, _bg, local = _border_bg_stats(img)
+    clean, _bg, local = _border_bg_stats(img, light_on_gray=light_on_gray)
     if not clean:
         return None
     w, h = img.size
@@ -2235,8 +2220,17 @@ def _studio_cutout_from_image(img: Image.Image, tol_boost: int = 0) -> bytes | N
     # 판정 기준을 테두리에서 추정한 국소 배경(bgmap)으로 둔다.
     rgb = img.convert("RGB")
     bgmap = _estimate_plate(rgb)
-    diff_bands = ImageChops.difference(rgb, bgmap).split()
+    gray_plate = min(_bg) < 216
+    # 짙은 회색 판의 그림자는 빼고, 연회색 판에서는 밝은 원단의 가는 밑단까지 살린다.
+    dark_plate = min(_bg) < 184
+    difference = ImageChops.subtract if dark_plate else ImageChops.difference
+    diff_bands = difference(rgb, bgmap).split()
     maxdiff = ImageChops.lighter(ImageChops.lighter(diff_bands[0], diff_bands[1]), diff_bands[2])
+    if dark_plate:
+        # 색상은 그대로 둔 채 마스크의 좁은 틈만 닫아 니트 골로 배경 제거가 새지 않게 한다.
+        size = 2 * max(1, min(4, min(w, h) // 256)) + 1
+        maxdiff = maxdiff.filter(ImageFilter.MaxFilter(size)).filter(ImageFilter.MinFilter(size))
+        tol += 4
     diff_px = maxdiff.load()
     # 밝은 옷은 누수 통로를 끊기 위해 침식을 강하게. 어두운 옷은 소매·칼라 틈의
     # 판까지 침식에 막혀 섬으로 남고, 그 섬이 흰 덩어리로 카드에 보인다.
@@ -2246,6 +2240,11 @@ def _studio_cutout_from_image(img: Image.Image, tol_boost: int = 0) -> bytes | N
         for x in range(w // 4, 3 * w // 4, max(1, w // 40))
     ]
     center_sep = int(sorted(center)[len(center) // 2]) if center else 0
+    if gray_plate:
+        # 판보다 충분히 밝은 원단일 때만 회색 배경을 제거한다.
+        center_rgb = rgb.crop((w // 4, h // 4, 3 * w // 4, 3 * h // 4))
+        if min(center_rgb.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))) < max(_bg) + 18:
+            return None
     cand = maxdiff.point(lambda v: 255 if v <= tol else 0)
     core = cand.filter(ImageFilter.MinFilter(5 if center_sep < 55 else 3))
 
@@ -2285,7 +2284,8 @@ def _studio_cutout_from_image(img: Image.Image, tol_boost: int = 0) -> bytes | N
     # ④는 손잡이 끈 두께만큼만 떨어진 구멍과, 옷 한복판에 박힌 프린트를 가른다.
     hole_set = bytearray(w * h)
     obj_area = (w * h) - sum(bg_set)
-    if obj_area > 0:
+    # 펼친 상의는 흰 체크와 인쇄까지 배경으로 뚫지 않도록 바깥과 연결된 영역만 지운다.
+    if obj_area > 0 and not preserve_print:
         hole_tol = max(2, tol - 4)
         tight_bytes = maxdiff.point(lambda v: 255 if v <= hole_tol else 0).tobytes()
         hole_cap = int(obj_area * 0.15)
@@ -2303,7 +2303,7 @@ def _studio_cutout_from_image(img: Image.Image, tol_boost: int = 0) -> bytes | N
     _absorb_plate_fringe(px, bg_set, diff_px, bgmap_px, w, h)
 
     # 침식에 막혀 섬이 된 소매 틈·칼라 안쪽 판. 라벨은 판보다 밝아 마스크에 안 들어간다.
-    if obj_area > 0 and center_sep >= 70:
+    if obj_area > 0 and center_sep >= 70 and not preserve_print:
         step = max(1, min(w, h) // 90)
         body_lumas = [
             sum(px[x, y][:3]) / 3.0
@@ -2391,7 +2391,15 @@ def _studio_cutout_from_image(img: Image.Image, tol_boost: int = 0) -> bytes | N
     total_c = 0
     step_c = max(1, min(cw, ch) // 60)
     for y in range(by0 + ch // 4, by1 - ch // 4, step_c):
+        # 바짓가랑이 사이로 이어지는 배경은 누수가 아니다. 위쪽과 양쪽 원단은 계속 검사한다.
+        split = (
+            trousers and y >= by0 + ch // 3
+            and px[bx0 + cw // 4, y][3] >= 128 and px[bx1 - cw // 4 - 1, y][3] >= 128
+            and bg_set[y * w + bx0 + cw // 2]
+        )
         for x in range(bx0 + cw // 4, bx1 - cw // 4, step_c):
+            if split and abs(x - (bx0 + cw // 2)) <= cw // 5:
+                continue
             total_c += 1
             if px[x, y][3] < 128 and not hole_set[y * w + x]:
                 hole += 1
@@ -2456,18 +2464,30 @@ def _source_is_whiteish(path: str) -> bool:
     return total > 0 and light / total >= 0.5
 
 
-def _fast_extract_triage(path: str, hint: str) -> dict[str, Any]:
-    """LLM 호출 전, 스튜디오 컷·배경 난이도·밝은 원단을 빠르게 판별한다."""
+def _fast_extract_triage(path: str, hint: str, category: str | None = None) -> dict[str, Any]:
+    """투명 PNG와 스튜디오 단독 컷은 원본을 우선한다."""
     clean_plate = False
+    whiteish = _source_is_whiteish(path)
+    studio = None
+    transparent = None
     try:
-        clean_plate = _border_bg_stats(_open_source_image(path))[0]
-    except Exception:
+        img = _open_source_image(path)
+        alpha = img.getchannel("A")
+        if not hint and alpha.getextrema() == (0, 255):
+            histogram = alpha.histogram()
+            if min(histogram[0], histogram[255]) > img.width * img.height * 0.02:
+                transparent = read_image_as_png_bytes(path)
+        clean_plate = _border_bg_stats(img, light_on_gray=True)[0]
+        if not hint and not transparent and clean_plate:
+            studio = studio_product_cutout(path, image=img, category=category)
+    except (OSError, ValueError):
         pass
     return {
         "clean_plate": clean_plate,
         "messy_background": not clean_plate,
-        "whiteish": _source_is_whiteish(path),
-        "studio": studio_product_cutout(path) if not hint and clean_plate else None,
+        "whiteish": whiteish,
+        "studio": studio,
+        "transparent": transparent,
     }
 
 
@@ -2476,15 +2496,16 @@ def _resolve_extract_policy(meta: dict[str, Any], triage: dict[str, Any], hint: 
     has_text = bool(meta.get("has_text_logo"))
     override = str(meta.get("_quality_override") or "").strip()
     messy_background = bool(triage.get("messy_background"))
-    # 정면으로 다시 세워 그리는 건 배경만 지우는 것보다 훨씬 어렵다 → 고품질로.
-    # 상품컷은 각도가 조금 틀어져 있어도 재구성하지 않는다(원단이 뭉개진다).
-    needs_front = str(meta.get("shot") or "product") != "product"
+    shot = meta.get("shot") or "product"
+    task = "source_mask"
+    if worn_product.should_unfold(meta):
+        task = "shoe_catalog" if worn_product.is_footwear(meta) else "reframe_front"
     if override:
         tier, quality, timeout = "retry", override, OPENAI_IMAGE_TIMEOUT
     elif has_text:
         tier, quality, timeout = "text", OPENAI_IMAGE_QUALITY_TEXT, OPENAI_IMAGE_TIMEOUT
-    elif needs_front:
-        tier, quality, timeout = "reframe_front", OPENAI_IMAGE_QUALITY_HARD, OPENAI_IMAGE_TIMEOUT
+    elif shot != "product":
+        tier, quality, timeout = task, OPENAI_IMAGE_QUALITY_HARD, OPENAI_IMAGE_TIMEOUT
     elif hint:
         tier, quality, timeout = "hint", OPENAI_IMAGE_QUALITY_HARD, OPENAI_IMAGE_TIMEOUT
     elif messy_background:
@@ -2501,7 +2522,7 @@ def _resolve_extract_policy(meta: dict[str, Any], triage: dict[str, Any], hint: 
             ("hint", bool(hint)),
             ("messy_background", messy_background),
             ("light", bool(triage.get("whiteish"))),
-            ("reframe_front", needs_front),
+            (task, shot != "product"),
         ) if enabled],
     }
 
@@ -2509,183 +2530,134 @@ def _resolve_extract_policy(meta: dict[str, Any], triage: dict[str, Any], hint: 
 def generate_product_image(
     user_id: str, path: str, meta: dict[str, Any], triage: dict[str, Any] | None = None
 ) -> bytes | None:
-    """이미지 + 프롬프트로 images.edit. 힌트면 사용자 문장 우선(ChatGPT와 동일)."""
-    if not openai_client:
-        meta["_extract_fail"] = "no_openai"
-        return None
+    """단독 상품은 원본을 유지하고 착장은 상품컷으로 재구성한다."""
+    hint = str(meta.get("extract_hint") or "").strip()[:500]
+    name = str(meta.get("name") or "패션 아이템")
+    others = [str(o).strip() for o in (meta.get("other_items") or []) if str(o).strip()][:6]
+    if not hint and not others and (meta.get("shot") or "product") == "product":
+        triage = triage or _fast_extract_triage(path, hint, meta.get("category"))
+        for key, mode in (("transparent", "source_alpha"), ("studio", "studio_cutout")):
+            if triage.get(key):
+                meta["_extract_mode"] = mode
+                meta["_extract_policy"] = {"tier": key, "quality": "local", "timeout_s": 0}
+                return triage[key]
     if AI_TEST_MODE:
-        print("[extract] TEST MODE — 로컬 컷아웃만, AI 미호출 ($0)", flush=True)
         meta["_extract_mode"] = "test_local_cutout"
         meta["_extract_policy"] = {"tier": "test", "quality": "local", "timeout_s": 0}
         return local_product_cutout(path, meta.get("category"))
-    # 크레딧 게이트 비활성(테스트). charge는 no-op이지만 호출해 ledger 경로를 유지하지 않음.
-    charge_credit(user_id, "product_image", {"name": meta.get("name")})
-    if "has_text_logo" not in meta:
-        meta.update(detect_garment_text(path, user_id=user_id))
-    else:
-        logo_text = str(meta.get("logo_text") or "").strip()
-        meta["has_text_logo"] = _significant_garment_logo(bool(meta.get("has_text_logo")), logo_text)
-        if not meta["has_text_logo"]:
-            meta["logo_text"] = ""
-    has_text = bool(meta.get("has_text_logo"))
-    logo_text = str(meta.get("logo_text") or "").strip()
-    hint = str(meta.get("extract_hint") or "").strip()[:500]
-    name = meta.get("name") or "패션 아이템"
 
-    # 착장·디테일만 정면으로 다시 그린다. 상품컷은 살짝 기울어도 원본 누끼 —
-    # 분류가 side로 보내면 images.edit가 니트 조직·실루엣을 뭉갠다.
-    needs_front = str(meta.get("shot") or "product") != "product"
-    triage = triage or _fast_extract_triage(path, hint)
-    studio = None if needs_front else triage.get("studio")
-    if studio:
-        print("[extract] studio cutout — skip AI", flush=True)
-        meta["_extract_mode"] = "studio_cutout"
-        meta["_extract_policy"] = {"tier": "studio", "quality": "local", "timeout_s": 0}
-        return studio
-
-    policy = _resolve_extract_policy(meta, triage, hint)
-    model = str(policy["model"])
-    quality = str(policy["quality"])
-    request_timeout = float(policy["timeout_s"])
-    whiteish = bool(triage.get("whiteish"))
+    use_flux = flux_looks.configured()
+    if not use_flux and not openai_client:
+        meta["_extract_fail"] = "no_openai"
+        return None
+    charge_credit(user_id, "product_image", {"name": name})
+    policy = _resolve_extract_policy(meta, triage or {}, hint)
+    unfold = worn_product.should_unfold(meta)
+    if use_flux:
+        policy.update(model=flux_looks.MODEL, quality="1024x1024" if unfold else "mask")
     meta["_extract_policy"] = policy
-
-    if hint:
-        # ChatGPT에 넣던 것과 같이: 사용자 요청이 본체, 톤은 짧게
-        prompt = f"""{hint}
-
-쇼핑몰 상품 컷처럼 요청한 아이템만 단독으로 뽑아줘. 배경은 완전히 투명하게(투명 PNG, 흰색·회색 배경 판 남기지 말 것). 사람·팔·다른 옷은 넣지 마.
-원본 이미지를 최대한 해치지 않는 선에서: 색상·포켓·라벨/택·단추·스티치 같은 디테일을 하나도 빠뜨리거나 바꾸지 마. 니트 조직·멜란지·데님 워싱 같은 원단 질감도 뭉개지 말고 그대로. 원본에 신발이 두 짝이면 두 짝 모두, 한 짝이면 한 짝 그대로.
-"""
-    elif needs_front:
-        # 측면·뒷면·착장 사진. 여기서 '원본을 해치지 말라'고 하면 모델이 각도를 그대로
-        # 유지해서 측면 컷이 나온다. 그래서 이 경로만은 '정면으로 다시 세워 그려라'를
-        # 지시의 본체로 두고, 보존해야 할 것(색·패턴·핏·디테일)을 따로 못박는다.
-        category = str(meta.get("category") or "")
-        others = [str(o).strip() for o in (meta.get("other_items") or []) if str(o).strip()][:6]
-        prompt = f"""이 사진에 있는 {name}을 **정면에서 본 쇼핑몰 상품컷**으로 다시 그려줘.
-
-- 사진이 측면·사선·뒷면이거나 사람이 입고 있어도, 결과는 옷을 정면에서 평평하게 펼쳐 놓은 상품컷이어야 함
-- 사람·마네킹·손·다리·배경은 모두 제거. 옷만 단독으로
-- 원단 색상·워싱·패턴, 실루엣과 핏(오버사이즈/와이드 등), 기장 비율은 사진과 같게 유지
-- 보이는 디테일은 정면 상품컷에 맞게 옮겨 그릴 것: 포켓 위치·개수, 단추·지퍼, 스티치 색, 밑단·커프스 처리, 허리 밴드
-- 사진에서 가려져 보이지 않는 부분은 같은 종류의 옷에서 자연스러운 형태로 채우되, 없는 장식을 새로 만들지 말 것
-- 원단 질감(데님 워싱, 니트 조직, 코듀로이 골)은 매끈하게 뭉개지 말고 살릴 것
-- 배경은 완전히 투명하게 (흰색·회색 배경 판 금지), 아이템 전체가 잘리지 않게 중앙 배치
-- 결과에는 {name}만: 함께 착용된 다른 아이템과 사람은 포함하지 말 것
-"""
-        if others:
-            prompt += f"- 사진에 함께 보이는 {', '.join(others)}은(는) 추출 대상이 아님. 일부라도 넣지 말 것\n"
-        if category == "shoes":
-            prompt += "- 신발은 정면에서 본 한 쌍으로. 좌우가 나란히 보이게\n"
+    data = read_image_as_png_bytes(path, max_side=1152)
+    transparent = unfold and not use_flux and _supports_transparent(policy["model"])
+    if unfold:
+        size = (1024, 1024)
+        prompt = worn_product.prompt(meta, transparent=transparent)
     else:
-        # ChatGPT에 사용자가 직접 넣는 문장과 같은 구조: '상품컷처럼 만들어줘 +
-        # 원본을 해치지 않는 선에서'. 금지 조항을 길게 쌓으면 모델이 소극적으로
-        # 원본의 흐릿함까지 복사하므로, 선명한 상품컷으로 재구성할 여지를 준다.
-        category = str(meta.get("category") or "")
-        others = [str(o).strip() for o in (meta.get("other_items") or []) if str(o).strip()][:6]
-        prompt = f"""여기 있는 {name}만 추출해서 쇼핑몰 상품컷 이미지처럼 만들어줘. 원본 이미지를 최대한 해치지 않는 선에서.
-
-- 원단 색상·워싱, 실루엣, 디테일(포켓, 단추 개수·위치, 스티치, 밑단 처리)을 원본 그대로 유지하고 없는 요소를 추가하지 말 것
-- 원단 질감을 살릴 것: 니트 조직·멜란지 얼룩·데님 워싱·코듀로이 골 같은 표면의 결과 노이즈를 매끈하게 뭉개거나 단색으로 펴바르지 말고 원본처럼 표현
-- 결과에는 {name}만: 함께 착용된 다른 아이템(상의·하의·신발·양말·벨트·모자 등)과 사람·마네킹은 포함하지 말 것. 바지·스커트는 밑단에서 끝나야 함
-- 배경은 완전히 투명하게 (흰색·회색 배경 판 금지), 아이템 전체가 잘리지 않게 중앙 배치
-- 옷에 인쇄·자수된 로고/글자는 철자·위치 그대로 유지. 가격표·워터마크·화면 UI는 제거
-"""
-        if others:
-            prompt += f"- 사진에 함께 보이는 {', '.join(others)}은(는) 추출 대상이 아님. 일부라도 넣지 말 것\n"
-        if category == "shoes":
-            prompt += "- 신발은 원본에 보이는 대로 (두 짝이면 두 짝, 한 짝이면 한 짝) 유지. 짝을 새로 만들거나 지우지 말 것\n"
-    if has_text:
-        prompt += "\n- CRITICAL: This garment has printed/embroidered text or a logo on the fabric. Preserve it pixel-faithfully. Do not redraw, invent, or alter any letter."
-        if logo_text:
-            prompt += f'\n- The visible logo/text must remain exactly: "{logo_text}" (same spelling, spacing, and layout).'
-
-    print(
-        f"[extract] start hint={bool(hint)!r} hint_text={hint[:60]!r} model={model} quality={quality}",
-        flush=True,
-    )
-
-    def _edit(use_model: str, *, transparent: bool) -> tuple[bytes, bool]:
-        img_bytes = read_image_as_png_bytes(path)
-        buf = io.BytesIO(img_bytes)
-        buf.name = "source.png"
-        kwargs: dict[str, Any] = {
-            "model": use_model,
-            "image": buf,
-            "prompt": prompt,
-            "size": "1024x1536",
-            "quality": quality,
-        }
-        # 지원하지 않는 모델에 transparent를 넣으면 400으로 끝난다. 조용히 빼고,
-        # 대신 결과를 우리 컷아웃(플러드필)으로 처리한다.
-        want_transparent = transparent and _supports_transparent(use_model)
-        if want_transparent:
-            kwargs["background"] = "transparent"
-        # input_fidelity=high: 포켓·택·정확한 색상 같은 원본 디테일을 훨씬 잘 보존한다.
-        # gpt-image-2는 이 파라미터를 안 받고 항상 고충실도로 처리하므로 gpt-image-1류에만 지정.
-        if "gpt-image-2" not in use_model:
-            kwargs["input_fidelity"] = "high"
-        result = call_ai(user_id, "product_image", openai_client.with_options(timeout=request_timeout).images.edit, metadata={"has_text_logo": has_text, "logo_text": logo_text[:40], "extract_hint": hint[:80], "transparent": want_transparent, "tier": policy.get("tier"), "attempt": attempt}, **kwargs)
-        return base64.b64decode(result.data[0].b64_json), want_transparent
-
-    # 투명 배경 요청 한 번만 사용한다. 과거의 불투명 재시도는 다시 플러드필을 타
-    # 흰 원단을 지우고 최대 대기 시간을 두 배로 만들었다.
-    # 일시적 실패(429·5xx)는 한 번 더 시도한다. OpenAI 클라이언트를 max_retries=0으로
-    # 두었기 때문에 gpt-image-1이 자주 뱉는 일회성 500이 그대로 사용자 에러가 됐다.
+        source = Image.open(io.BytesIO(data)).convert("RGBA")
+        data, size, box = product_mask.prepare(source, use_flux)
+        magenta = product_mask.marker(source)
+        prompt = product_mask.prompt(name, hint, others, magenta, footwear=worn_product.is_footwear(meta))
+    if not use_flux and not unfold:
+        # 기존 추출 지시 중 상품의 디테일과 대상을 보존하는 부분만 계승한다.
+        prompt += f"""
+여기 있는 {name}만 추출하기 위한 위치 표시다. 배경과 사람, 다른 옷은 칠하지 마.
+- 원본 실루엣과 핏, 포켓, 단추 개수와 위치, 라벨, 스티치, 밑단과 커프스 경계를 그대로 따라가.
+- 원단의 워싱, 니트 조직, 체크, 로고와 자수 부분도 빠짐없이 같은 표시색으로 덮어.
+- 신발이 두 짝이면 두 짝 모두, 한 짝이면 한 짝 그대로. 바지와 스커트는 밑단에서 끝내.
+- 사진에 가려진 부분을 만들거나 상품을 펼치거나 이동하지 마."""
+    metadata = {"model": policy["model"], "size": f"{size[0]}x{size[1]}", "tier": policy["tier"],
+                "has_text_logo": bool(meta.get("has_text_logo")), "mask_only": not unfold}
     started = time.monotonic()
-    for attempt in (0, 1):
+    for attempt in range(1 if use_flux else 2):
         try:
-            raw, was_transparent = _edit(model, transparent=True)
-            print(
-                f"[extract] ok model={model} transparent={was_transparent} attempt={attempt + 1}",
-                flush=True,
-            )
-            meta["_extract_mode"] = "ai"
-            return finalize_cutout(
-                raw,
-                already_transparent=was_transparent,
-                protect_light_garment=whiteish,
-                category=meta.get("category"),
-            )
-        except (APITimeoutError, APIConnectionError) as exc:
-            # 이미 제한 시간(120초)을 다 쓴 상태라 재시도하지 않는다.
-            info = _openai_error_info(exc)
-            meta["_extract_fail"] = "timeout" if isinstance(exc, APITimeoutError) else "network"
-            meta["_extract_fail_info"] = info
-            break
+            if use_flux:
+                generate = flux_looks.unfold_product if unfold else flux_looks.mark_product
+                args = (data, prompt) if unfold else (data, prompt, *size)
+                result = call_ai(user_id, "product_image", generate, *args, metadata=metadata, provider="bfl")
+                raw = result.png
+            else:
+                buf = io.BytesIO(data)
+                buf.name = "source.png"
+                kwargs = dict(model=policy["model"], image=buf, prompt=prompt,
+                              size=metadata["size"], quality=policy["quality"])
+                if transparent:
+                    kwargs["background"] = "transparent"
+                if "gpt-image-2" not in policy["model"]:
+                    kwargs["input_fidelity"] = "high"
+                result = call_ai(user_id, "product_image",
+                                 openai_client.with_options(timeout=policy["timeout_s"]).images.edit,
+                                 metadata={**metadata, "attempt": attempt}, **kwargs)
+                raw = base64.b64decode(result.data[0].b64_json)
+        except (APITimeoutError, APIConnectionError, TimeoutError) as exc:
+            meta["_extract_fail"] = "network" if isinstance(exc, APIConnectionError) and not isinstance(exc, APITimeoutError) else "timeout"
+            meta["_extract_fail_info"] = _openai_error_info(exc)
+            return None
         except Exception as exc:  # noqa: BLE001
             info = _openai_error_info(exc)
             key = _openai_fail_key(info)
-            # 모델이 투명 배경을 안 받는 경우(목록에 없던 새 모델 포함) 불투명으로 한 번 더.
-            if info.get("param") == "background" and attempt == 0:
-                print(f"[extract] transparent unsupported on {model} — retry opaque", flush=True)
-                try:
-                    raw, _ = _edit(model, transparent=False)
-                    meta["_extract_mode"] = "ai_opaque"
-                    return finalize_cutout(
-                        raw,
-                        already_transparent=False,
-                        protect_light_garment=whiteish,
-                        category=meta.get("category"),
-                    )
-                except (APITimeoutError, APIConnectionError) as exc2:
-                    info = _openai_error_info(exc2)
-                    key = "timeout" if isinstance(exc2, APITimeoutError) else "network"
-                except Exception as exc2:  # noqa: BLE001
-                    info = _openai_error_info(exc2)
-                    key = _openai_fail_key(info)
-            if meta.get("_extract_mode") in ("ai", "ai_opaque"):
-                key = "cutout_processing"
-            retryable = key in ("rate_limit", "upstream")
-            if retryable and attempt == 0 and (time.monotonic() - started) < 45:
-                print(f"[extract] retry model={model} reason={key} status={info.get('status')}", flush=True)
+            if transparent and info.get("param") == "background" and attempt == 0:
+                transparent = False
+                prompt = worn_product.prompt(meta)
+                continue
+            if not use_flux and key in ("rate_limit", "upstream") and attempt == 0 and time.monotonic() - started < 45:
                 time.sleep(3)
                 continue
             meta["_extract_fail"] = key
             meta["_extract_fail_info"] = info
-            break
+            return None
+        try:
+            with Image.open(io.BytesIO(raw)) as image:
+                if image.size != size:
+                    raise ValueError("Unexpected product image dimensions")
+                if unfold:
+                    cut = _finish_worn_product(image, meta)
+                else:
+                    aligned = image.crop(box).resize(source.size, Image.Resampling.BILINEAR)
+                    cut = product_mask.extract(source, aligned, magenta, footwear=worn_product.is_footwear(meta))
+        except (OSError, ValueError) as exc:
+            meta["_extract_fail"] = "cutout_processing"
+            meta["_extract_fail_info"] = {"type": type(exc).__name__}
+            return None
+        if unfold:
+            meta["_extract_mode"] = "shoe_catalog" if worn_product.is_footwear(meta) else "worn_front"
+        else:
+            meta["_extract_mode"] = "source_mask"
+        return cut
     return None
+
+
+def _finish_worn_product(image: Image.Image, meta: dict[str, Any]) -> bytes:
+    """복원 결과의 배경만 걷어낸다. 판이 남거나 옷이 비면 저장하지 않는다."""
+    img = image.convert("RGBA")
+    category = meta.get("category")
+    if img.getchannel("A").getextrema()[0] < 128:
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        cut = finalize_cutout(buf.getvalue(), already_transparent=True, category=category)
+    else:
+        light = worn_product.light_fabric(meta)
+        preserve = category in ("top", "outer", "dress")
+        boost = 10 if light and min(_border_bg_stats(img)[1]) < 184 else (0 if light or preserve else 16)
+        cut = _studio_cutout_from_image(
+            img, tol_boost=boost, light_on_gray=light, trousers=category == "bottom", preserve_print=preserve,
+        )
+    if not cut:
+        raise ValueError("Unusable product background")
+    with Image.open(io.BytesIO(cut)) as result:
+        mask = result.getchannel("A").point(lambda a: 255 if a >= 128 else 0)
+        box = mask.getbbox()
+        if not box or min(box[0], box[1], result.width - box[2], result.height - box[3]) < 2:
+            raise ValueError("Empty or cropped product")
+    return cut
 
 
 def _openai_error_info(exc: Exception) -> dict[str, Any]:
@@ -2761,6 +2733,7 @@ _EXTRACT_FAIL_MSG = {
     "rate_limit": "지금 요청이 몰려 있어요. 1~2분 뒤에 다시 시도해 주세요.",
     "moderation": "이 사진은 처리할 수 없어요. 다른 사진으로 시도해 주세요.",
     "too_large": "사진 용량이 너무 커요. 조금 작은 사진으로 다시 올려 주세요.",
+    "cutout_processing": "이 사진에서는 옷을 알아보기 어려웠어요. 옷이 크고 또렷하게 나온 사진으로 다시 올려 주세요.",
     "bad_request": "이 사진에서는 옷을 알아보기 어려웠어요. 옷이 크고 또렷하게 나온 사진으로 다시 올려 주세요.",
     "upstream": "이미지 서버가 잠시 불안정해요. 조금 뒤에 다시 시도해 주세요.",
     # 아래는 우리 쪽 문제 — 사진을 바꿔도 해결되지 않으니 그런 말은 하지 않는다.
@@ -6499,6 +6472,8 @@ def _store_uploaded_item(
                 "has_text_logo": bool(cached_meta.get("has_text_logo")),
                 "logo_text": str(cached_meta.get("logo_text") or ""),
                 "style": cached_meta.get("style") or {},
+                "shot": cached_meta.get("shot"),
+                "other_items": cached_meta.get("other_items") or [],
                 "extract_hint": hint,
                 "_extract_mode": "cache",
                 "_extract_policy": {"tier": "cache", "quality": "cached", "timeout_s": 0},
@@ -6519,7 +6494,7 @@ def _store_uploaded_item(
             require_fashion_item(meta)
             step("upload")
             with ThreadPoolExecutor(max_workers=2) as pool:
-                triage_future = pool.submit(_fast_extract_triage, tmp_path, hint)
+                triage_future = pool.submit(_fast_extract_triage, tmp_path, hint, meta.get("category"))
                 upload_future = pool.submit(upload_bytes, original_path, raw, content_type)
                 triage = triage_future.result()
                 original_url = upload_future.result()
@@ -6549,6 +6524,8 @@ def _store_uploaded_item(
         # original_* 는 이미지 재추출 시 원본 소스로 사용.
         item_metadata: dict[str, Any] = {
             "tags": meta.get("tags") or [],
+            "shot": meta.get("shot"),
+            "other_items": meta.get("other_items") or [],
             "seasons": _clean_seasons(meta.get("seasons")),
             # 코디 추천용 숨은 속성 (화면에는 안 쓴다)
             "style": _clean_style_attrs(meta.get("style")),
@@ -7713,22 +7690,36 @@ def live_reextract_item(item_id: str, user: UserContext = Depends(current_user))
 
     def work() -> dict[str, Any]:
         try:
+            # 구버전에는 촬영 형태가 없었다. 사용자가 재추출한 원본만 다시 판별한다.
+            if not meta.get("shot") and meta.get("original_path") and openai_client and not AI_TEST_MODE:
+                target = meta.get("extract_hint") or row.get("name") or ""
+                classified = classify_item(tmp_path, target, user_id=uid)
+                require_fashion_item(classified)
+                meta["shot"] = classified["shot"]
+                meta["style"] = _clean_style_attrs(classified.get("style")) or meta.get("style") or {}
+                meta["other_items"] = classified["other_items"]
             gen_meta = {
                 "name": row.get("name") or "옷",
                 "category": row.get("category") or "top",
                 "color": row.get("color") or "",
                 "tags": meta.get("tags") or [],
+                "shot": meta.get("shot") or "unknown",
+                "style": meta.get("style") or {},
+                "other_items": meta.get("other_items") or [],
+                "extract_hint": meta.get("extract_hint") or "",
                 # 첫 추출이 마음에 안 들어 다시 시도하는 경우이므로 고품질로
                 "_quality_override": OPENAI_IMAGE_QUALITY_RETRY,
             }
-            # 예전 아이템은 메타에 없을 수 있음 → generate 안에서 감지
             if "has_text_logo" in meta:
                 gen_meta["has_text_logo"] = bool(meta.get("has_text_logo"))
                 gen_meta["logo_text"] = str(meta.get("logo_text") or "").strip()[:80]
             product_bytes = resolve_product_image(uid, tmp_path, gen_meta)
             if not product_bytes:
                 raise HTTPException(status_code=502, detail="옷만 오려내지 못했어요. 잠시 후 다시 시도해 주세요.")
-            new_path, image_url = save_product_image(uid, product_bytes)
+            new_path, image_url, meta["thumb_url"] = save_product_image_set(uid, product_bytes)
+            meta["extract_profile"] = _EXTRACTION_PROFILE
+            meta["extract_mode"] = gen_meta.get("_extract_mode")
+            meta["extract_policy"] = gen_meta.get("_extract_policy")
             meta["bg_norm"] = _BG_NORM_VERSION
             if "has_text_logo" in gen_meta:
                 meta["has_text_logo"] = bool(gen_meta.get("has_text_logo"))
@@ -7824,7 +7815,7 @@ async def live_replace_image(
             report("upload")
             original_path = f"{uid}/original/{uuid.uuid4().hex}{suffix}"
             original_url = upload_bytes(original_path, raw_bytes, content_type)
-            # 새 이미지 기준이므로 로고 여부를 다시 감지 (generate 안에서 처리)
+            # 새 사진에서 분류한 추출 대상을 사용한다.
             gen_meta = {
                 "name": row.get("name") or "옷",
                 "category": row.get("category") or "top",
@@ -7833,8 +7824,9 @@ async def live_replace_image(
                 "extract_hint": hint,
                 "has_text_logo": bool(classified.get("has_text_logo")),
                 "logo_text": str(classified.get("logo_text") or "").strip()[:80],
-                # 새 사진의 촬영 형태를 넘겨야 측면·착장 사진이 정면으로 다시 그려진다
+                # 착장 사진에서는 전체 인물을 상품으로 가져오지 않는다.
                 "shot": classified.get("shot") or "product",
+                "style": _clean_style_attrs(classified.get("style")),
                 "angle": classified.get("angle") or "front",
                 "other_items": classified.get("other_items") or [],
             }
@@ -7851,6 +7843,13 @@ async def live_replace_image(
                 meta["logo_text"] = str(gen_meta.get("logo_text") or "").strip()[:80]
             meta["original_path"] = original_path
             meta["original_url"] = original_url
+            meta.update(
+                source_hash=hashlib.sha256(raw_bytes).hexdigest(), img_fp=_image_fingerprint(raw_bytes),
+                shot=gen_meta["shot"], style=gen_meta["style"],
+                other_items=gen_meta["other_items"], extract_hint=hint[:200],
+                extract_profile=_EXTRACTION_PROFILE, extract_mode=gen_meta.get("_extract_mode"),
+                extract_policy=gen_meta.get("_extract_policy"),
+            )
             spend_credits(uid, "replace_image", {"item_id": item_id, "commit": commit})
             if not commit:
                 # DB는 그대로 두고 미리보기만 반환. pending을 그대로 /confirm에 보내면 반영된다.
@@ -9300,11 +9299,32 @@ def generate_wish_product_image(
     mood: str,
 ) -> bytes | None:
     """옷장에 없는 제안 아이템의 단일 상품컷을 그린다."""
-    if AI_TEST_MODE or not openai_client:
+    if AI_TEST_MODE:
         return None
     name = str(wish.get("name") or "패션 아이템").strip()
     color = str(wish.get("color") or "").strip()
     cat = _category_display(wish.get("category"))
+    category = _category_key(wish.get("category"))
+    if category in {"top", "outer"} and flux_looks.configured():
+        light = any(word in (color or name).lower() for word in (
+            "화이트", "흰", "아이보리", "크림", "오프화이트", "white", "ivory", "cream",
+        ))
+        try:
+            result = call_ai(
+                user_id, "wish_product_image", flux_looks.generate_wish, name, color, cat, light,
+                provider="bfl", metadata={"model": flux_looks.MODEL, "category": cat, "size": "1024x1024"},
+            )
+            with Image.open(io.BytesIO(result.png)) as image:
+                cut = _studio_cutout_from_image(
+                    image.convert("RGBA"), tol_boost=0 if light else 16, light_on_gray=light,
+                )
+            # 배경을 분리할 수 없는 컷은 저장하지 않는다. 실패 시 유료 재호출도 하지 않는다.
+            return normalize_product_canvas(cut, category) if cut else None
+        except Exception as exc:  # noqa: BLE001
+            print(f"[wish-product] FLUX failed: {type(exc).__name__}", flush=True)
+            return None
+    if not openai_client:
+        return None
     prompt = (
         f"Single isolated product cut: {color} {name} ({cat}). "
         "Show one complete item, centered, with a transparent background. "
