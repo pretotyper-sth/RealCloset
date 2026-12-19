@@ -14,10 +14,10 @@ test('AI label stays at the bottom left and mobile hides only the wording', () =
 
 test('small outfit cards use the icon mode and large images retain the label', () => {
   assert.match(composite, /aiMark = 'full'/);
-  assert.match(composite, /aiMark === 'icon' \? null : <span className="lb-look-ai-mark-label"> AI로 생성<\/span>/);
+  assert.match(composite, /aiMark === 'icon' \? null : <span className="lb-look-ai-mark-label"> AI 생성<\/span>/);
   assert.ok((composite.match(/aiMark="icon"/g) || []).length >= 2);
 });
 
 test('enlarged AI image uses the same accessible and responsive marking', () => {
-  assert.match(shared, /<span className="lb-look-ai-mark" aria-label="AI 생성 이미지">\s*<span>✦<\/span><span className="lb-look-ai-mark-label"> AI로 생성<\/span>\s*<\/span>/);
+  assert.match(shared, /<span className="lb-look-ai-mark" aria-label="AI 생성 이미지">\s*<span>✦<\/span><span className="lb-look-ai-mark-label"> AI 생성<\/span>\s*<\/span>/);
 });

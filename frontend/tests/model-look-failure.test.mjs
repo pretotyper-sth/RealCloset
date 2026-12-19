@@ -31,3 +31,42 @@ test('manual image generation reports both request failures and missing images',
   assert.deepEqual(toasts.slice(2), ['지금은 AI 착장 서비스를 이용할 수 없어요.', '착장 이미지를 만들 크레딧이 부족해요.']);
   assert.deepEqual(data.LOOK_STAGE, {});
 });
+
+test('daily and additional outfits remain available after a failed image, without a second POST', async () => {
+  const start = source.indexOf('  const requestDailyOutfits =');
+  const end = source.indexOf('  const confirmAdd =', start);
+  const blank = () => {};
+  for (const append of [false, true]) {
+    const DAILY = append ? [{id: 'prev', itemIds: ['pants', 'hat']}] : [];
+    const LB_DATA = { DAILY, OUTFIT_BY_ID: {}, LOOK_STAGE: {} };
+    const toasts = [];
+    let posts = 0;
+    const deps = {
+      prefs: {dailyEnabled: true, modelLook: true}, dailyCount: 2, items: [], archived: [], LB_DATA,
+      syncAllFromWardrobe: blank, pruneDailyAgainstOwned: blank, refreshDeviceWeather: blank,
+      dailyWardrobeGrewSinceCache: () => false, coordinateLookSettings: () => ({model_look:true}),
+      coordProfile: blank, setDailyStyle: blank, setDailyAllowed: blank, setDailyLoading: blank,
+      dailyPipelineRef: {}, wardrobeSigOf: blank, writeDailyCache: blank, dailyCacheItemsFromOwned: blank,
+      localYmd: blank, preferredStyles: [], wishCount: 0, DAILY_REVEAL_INTERVAL_MS: 0,
+      filterDailyOutfitsByOwned: list => list, stampOutfitStyle: blank, liveRememberItem: blank, bumpDaily: blank, reloadBilling: blank,
+      liveAppendDaily: ({outfits}) => { DAILY.push(...outfits); return outfits; },
+      showToast: msg => toasts.push(msg), applyModelLooks: () => { posts++; },
+      liveJSON: async (url, opts) => {
+        posts++;
+        assert.equal(url, '/api/live/coordinate');
+        const outfit = {id: 'new', itemIds: ['shirt', 'pants']};
+        opts.onOutfit({outfit});
+        opts.onLook({id:'new', stage:'dress'});
+        opts.onLook({id:'new', error:'착장 오류'});
+        return { outfits: [outfit] };
+      },
+    };
+    const request = new Function(...Object.keys(deps), source.slice(start, end) + '\nreturn requestDailyOutfits;')(...Object.values(deps));
+    const result = await request('daily', {force: true});
+    assert.equal(result.added, 1);
+    assert.equal(posts, 1);
+    assert.deepEqual(toasts, ['착장 오류']);
+    assert.deepEqual(LB_DATA.LOOK_STAGE, {});
+    assert.equal(DAILY.at(-1).id, 'new');
+  }
+});

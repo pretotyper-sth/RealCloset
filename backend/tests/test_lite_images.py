@@ -38,3 +38,20 @@ def test_lite_error_does_not_leak_payload_or_resend(monkeypatch):
         lite_images.generate([b'face'], 'personal input', '2:3')
     assert err.value.status_code == 429 and 'test-only' not in str(err.value)
     assert post.call_count == 1
+
+
+def test_lite_preserves_avatar_bytes_with_matching_content_type(monkeypatch):
+    images = []
+    for fmt in ('WEBP', 'JPEG', 'PNG'):
+        buf = io.BytesIO()
+        Image.new('RGB', (16, 16)).save(buf, fmt)
+        images.append(buf.getvalue())
+    post = Mock(return_value=Mock(status_code=400))
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-only')
+    monkeypatch.setattr(lite_images.requests, 'post', post)
+    with pytest.raises(RuntimeError):
+        lite_images.generate(images, 'outfit', '4:5')
+    parts = post.call_args.kwargs['json']['contents'][0]['parts'][:-1]
+    assert [p['inlineData']['mimeType'] for p in parts] == ['image/webp', 'image/jpeg', 'image/png']
+    assert [base64.b64decode(p['inlineData']['data']) for p in parts] == images
+    assert post.call_count == 1

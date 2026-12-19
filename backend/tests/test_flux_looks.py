@@ -134,3 +134,15 @@ def test_trousers_use_original_body_and_text_pose(cast):
     assert "original head size" in prompt and "leg-to-torso ratio" in prompt
     assert "single soft break" in prompt and "Weight on right foot." in prompt
     assert "full thighs" not in prompt
+
+
+def test_flux_logs_http_status_without_signed_url_or_duplicate_submission(api):
+    post, get = api
+    post.return_value.raise_for_status.side_effect = flux.requests.HTTPError(
+        'private URL', response=Mock(status_code=503))
+    with pytest.raises(RuntimeError) as err:
+        flux.generate([b'model', b'product'], 'private prompt')
+    assert err.value.status_code == 503
+    assert 'private' not in str(err.value)
+    post.assert_called_once()
+    get.assert_not_called()

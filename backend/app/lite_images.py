@@ -39,8 +39,15 @@ def generate(images: list[bytes], prompt: str, ratio: str) -> Result:
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key or not images:
         raise ValueError("Missing Lite configuration or reference")
-    parts = [{"inlineData": {"mimeType": "image/png", "data": base64.b64encode(img).decode()}}
-             for img in images]
+    parts = []
+    for img in images:
+        # 그대로 전달한 프로필 원본은 WebP 또는 JPEG일 수 있다.
+        mime = "image/png"
+        if img.startswith(b"RIFF") and img[8:12] == b"WEBP":
+            mime = "image/webp"
+        elif img.startswith(b"\xff\xd8\xff"):
+            mime = "image/jpeg"
+        parts.append({"inlineData": {"mimeType": mime, "data": base64.b64encode(img).decode()}})
     parts.append({"text": prompt})
     body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": {
         "responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": ratio, "imageSize": "1K"},

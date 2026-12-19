@@ -290,9 +290,23 @@ def social_counts(uid, conn):
     return following, followers
 
 
+def public_item(item):
+    fields = ('id', 'name', 'category', 'kind', 'x', 'y', 'scale', 'rotation', 'z', 'img', 'showInfo', 'color', 'material')
+    if item.get('showInfo') is True:
+        fields += ('brand', 'price')
+    return {key: item[key] for key in fields if key in item}
+
+
+def project_items(look):
+    look['items'] = [public_item(item) for item in look.get('items') or []]
+    if look.get('comparison'):
+        project_items(look['comparison'])
+
+
 def public_look(row, conn):
     data = json.loads(row['payload'])
     result = {k: data.get(k) for k in ('title', 'note', 'hashtags', 'author', 'mood', 'occasion', 'background', 'items', 'decorations', 'allowRemix', 'origin', 'comparison', 'createdAt')}
+    project_items(result)
     result['hashtags'] = normalize_tags(data.get('hashtags') or [])
     result['author'] = person(row['owner'], conn)['author']
     result.update(id=row['id'], share=row['share'], creatorId=row['owner'][:16], privacy=data['privacy'], avatar=person(row['owner'], conn)['avatar'])
@@ -380,7 +394,7 @@ class ItemVisibilityBody(BaseModel):
 def creator_profile(creator_id, conn):
     rows = conn.execute("SELECT * FROM looks WHERE substr(owner,1,16)=? AND share IS NOT NULL ORDER BY rowid DESC", (creator_id,)).fetchall()
     posts = [public_look(r, conn) for r in rows if json.loads(r['payload'])['privacy'] == 'public']
-    items = [json.loads(r['payload']) for r in conn.execute('SELECT payload FROM public_items WHERE substr(owner,1,16)=? ORDER BY rowid DESC', (creator_id,))]
+    items = [public_item(json.loads(r['payload'])) for r in conn.execute('SELECT payload FROM public_items WHERE substr(owner,1,16)=? ORDER BY rowid DESC', (creator_id,))]
     owner_row = conn.execute('SELECT owner FROM profiles WHERE substr(owner,1,16)=? UNION SELECT owner FROM looks WHERE substr(owner,1,16)=? LIMIT 1', (creator_id, creator_id)).fetchone()
     info = person(owner_row['owner'], conn) if owner_row else {'creatorId': creator_id, 'author': posts[0]['author'] if posts else '나', 'avatar': ''}
     following, followers = social_counts(owner_row['owner'], conn) if owner_row else ([], [])
@@ -525,6 +539,8 @@ def poll_result(token, visitor, conn, now=None):
     if expires_at <= (now or datetime.now(timezone.utc)):
         raise HTTPException(404, '기간이 지나 종료된 투표예요.')
     result = json.loads(row['payload'])
+    for look in result['looks']:
+        project_items(look)
     counts = [0] * len(result['looks'])
     for vote in conn.execute('SELECT choice,COUNT(*) n FROM poll_votes WHERE token=? GROUP BY choice', (token,)):
         counts[vote['choice']] = vote['n']

@@ -9,6 +9,7 @@ async function boot(user, socialError = '') {
   const state = { prefs: stale, persisted: [] };
   const defaults = { styles: [], fit: '', avatar: '' };
   const deps = {
+    location: new URL('https://app.test/?auth=social'), history: {replaceState() {}},
     setAccountSheet: value => { state.accountSheet = value; }, showToast: message => { state.toast = message; },
     useEffect: fn => fn(), isShowcase: false, forceOnb: false, prefsAtBoot: { current: null }, prefs: stale,
     window: { LB_AUTH: { current: async () => user, socialError }, location: new URL('https://app.test/?auth=social') }, URLSearchParams,

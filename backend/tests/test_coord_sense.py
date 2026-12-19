@@ -13,7 +13,7 @@ from pathlib import Path
 MAIN_PATH = Path(__file__).parents[1].joinpath("app/main.py")
 FNS = (
     "_pick", "_clean_style_attrs", "_row_style", "_item_bucket", "_pair_score", "_pair_style_preference", "_catalog_line",
-    "_profile_block", "_item_clue", "_clue_has", "_pair_is_forbidden", "_pair_clash",
+    "_profile_block", "_item_clue", "_clue_has", "_pair_is_forbidden", "_pair_clash", "_combo_style_compatible",
     "_shoe_pair_score", "_pick_rotating_shoe", "_combo_top_bottom", "_rebalance_combo_shoes", "_accent_fit_score", "_combo_has_top_and_bottom", "_garment_slot", "_combo_has_unique_garment_slots", "_dedupe_combo_garment_slots", "_combo_core_key", "_combo_shoe_id", "_visual_garment_family", "_combo_top_variant_key", "_diversify_combo_bases", "fallback_combos",
     "_calendar_seasons", "_coord_season_note", "_coord_weather_note", "_weather_item_penalty", "_is_summer_shoe", "_offseason_shoe",
 )
@@ -383,7 +383,8 @@ class IncludeAndWishTest(unittest.TestCase):
                 "_WISH_CATEGORIES", "_WISH_GAP_ITEMS",
             )
         ]
-        ns = {"Any": object, "_canonicalize_color": lambda c: {"black": "블랙"}.get(c.lower(), c)}
+        ns = {"Any": object, "_canonicalize_color": lambda c: {"black": "블랙"}.get(c.lower(), c),
+              "_combo_style_compatible": load()["_combo_style_compatible"]}
         exec(compile(ast.Module(body=[*body, *consts], type_ignores=[]), "<wish>", "exec"), ns)
         self.ns = ns
 

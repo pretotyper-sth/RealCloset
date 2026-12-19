@@ -1790,7 +1790,7 @@ function AddSheet({ ctx }) {
     if (orderFlow.phase === 'idle') launchOrderFlow();
   };
   const onMobileOrderPrimary = () => {
-    if (typeof showToast === 'function') showToast('구매내역은 PC에서만 불러올 수 있어요');
+    if (typeof showToast === 'function') showToast('PC에서만 불러올 수 있어요');
   };
   const checkOrderExtension = () => {
     if (orderDemo) {
@@ -2050,7 +2050,7 @@ function AddSheet({ ctx }) {
     if (!collected.length) {
       if (wasCancelled) {
         setBulk((arr) => (arr || []).map((b) => (b.state === 'run' ? { ...b, state: 'idle' } : b)));
-        if (typeof showToast === 'function') showToast('담기를 취소했어요. 완료된 옷은 없어요.');
+        if (typeof showToast === 'function') showToast('담은 옷 없이 취소했어요');
         return;
       }
       setBulkResult({

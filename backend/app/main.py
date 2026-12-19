@@ -5409,14 +5409,23 @@ def _garment_edit_images(items: list[dict[str, Any]], start_at: int = 2, *, limi
 
     def fetch(n: int, item: dict[str, Any]) -> io.BytesIO | None:
         try:
-            raw = supabase_admin.storage.from_(SUPABASE_BUCKET).download(item["storage_path"])
+            store = supabase_admin.storage.from_(SUPABASE_BUCKET)
+            try:
+                raw = store.download(item["storage_path"])
+            except Exception as exc:
+                # 읽기 전용 다운로드에서 일시적으로 연결이 끊긴 경우만 한 번 더 받는다.
+                status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+                if status and str(status) not in {"408", "429", "500", "502", "503", "504"}:
+                    raise
+                raw = store.download(item["storage_path"])
             image = Image.open(io.BytesIO(raw)).convert("RGBA")
             image.thumbnail((768, 768))
             buf = io.BytesIO()
             image.save(buf, format="PNG")
             slot = _category_key(item.get("category"))
             return _png_named(buf.getvalue(), f"{n:02d}-{slot}.png")
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            print(f"[model-look] product input={n} error={type(exc).__name__}", flush=True)
             return None
 
     if not picked:
@@ -5823,7 +5832,11 @@ def generate_model_look_image(
         return image_url
     except Exception as exc:  # noqa: BLE001
         ms = int((time.perf_counter() - t0) * 1000)
-        print(f"[model-look] skip after {ms}ms: {exc}", flush=True)
+        status = getattr(exc, "status_code", None)
+        print(f"[model-look] model={look_model} stage={marks[-1][0] if marks else 'start'} "
+              f"http={status} error={type(exc).__name__} duration_ms={ms}", flush=True)
+        if explicit and marks and marks[-1][0] == "dress" and status in (429, 500, 502, 503, 504):
+            raise HTTPException(503, "지금은 AI 착장을 만들기 어려워요. 잠시 후 다시 시도해 주세요.") from exc
         return None
 
 
@@ -9454,37 +9467,15 @@ def _apply_model_looks(
         return
     # 비용·품질 확인 중에는 어떤 호출 경로로 들어와도 왼쪽 첫 카드 한 장만 만든다.
     targets = [o for o in outfits if not o.get("lookImg")][:1]
-    claimed = False
-    if LOOK_TEST_LIMIT > 0 and not explicit:
+    if not targets:
+        return
+    claimed = LOOK_TEST_LIMIT > 0 and not explicit
+    if claimed:
         with _LOOK_FILLING_LOCK:
             if user_id in _LOOK_FILLING:
                 print("[model-look] LOOK_TEST_LIMIT skip — already filling", flush=True)
                 return
             _LOOK_FILLING.add(user_id)
-            claimed = True
-        have = max(
-            _filled_daily_looks_today(user_id),
-            sum(1 for o in outfits if o.get("lookImg")),
-        )
-        room = max(0, LOOK_TEST_LIMIT - have)
-        if len(targets) > room:
-            print(
-                f"[model-look] LOOK_TEST_LIMIT={LOOK_TEST_LIMIT} have={have} taking={room}",
-                flush=True,
-            )
-            targets = targets[:room]
-        if not targets:
-            with _LOOK_FILLING_LOCK:
-                _LOOK_FILLING.discard(user_id)
-            return
-    if not targets:
-        return
-    remaining = billing_state(user_id)["remaining"]
-    need = CREDIT_COSTS["model_look"] * len(targets)
-    if remaining < need:
-        print(f"[billing] model_look remaining={remaining} need={need} — still filling all", flush=True)
-    if report:
-        report("look")
 
     def persist(outfit: dict[str, Any], url: str) -> None:
         outfit["lookImg"] = url
@@ -9535,6 +9526,16 @@ def _apply_model_looks(
 
     t0 = time.perf_counter()
     try:
+        if claimed:
+            have = max(_filled_daily_looks_today(user_id), sum(1 for o in outfits if o.get("lookImg")))
+            if have >= LOOK_TEST_LIMIT:
+                return
+        remaining = billing_state(user_id)["remaining"]
+        need = CREDIT_COSTS["model_look"] * len(targets)
+        if remaining < need:
+            print(f"[billing] model_look remaining={remaining} need={need} — still filling all", flush=True)
+        if report:
+            report("look")
         for outfit in targets:
             try:
                 if report:
@@ -9542,10 +9543,12 @@ def _apply_model_looks(
                 outfit, url = one(outfit)
                 if url:
                     persist(outfit, url)
-                elif explicit:
+                else:
                     raise HTTPException(status_code=502, detail="착장 이미지 생성에 실패했어요. 잠시 후 다시 시도해 주세요.")
             except Exception as exc:  # noqa: BLE001
-                print(f"[model-look] sequential skip: {exc}", flush=True)
+                print(f"[model-look] sequential skip: {type(exc).__name__} http={getattr(exc, 'status_code', None)}", flush=True)
+                if report and not explicit:
+                    report({"_look": {"id": outfit.get("id"), "error": "AI 착장 이미지를 만들지 못했어요."}})
                 if explicit:
                     if isinstance(exc, HTTPException):
                         raise
@@ -9916,20 +9919,21 @@ def live_coordinate(body: LiveCoordinate, user: UserContext = Depends(current_us
         report({"_step": {"key": "outfits_ready", "count": len(outfits)}})
 
         if body.model_look:
-            reference = _face_image_bytes(body.face_data_url) if body.personal_model_look else None
-            if body.personal_model_look and not reference:
-                raise HTTPException(status_code=400, detail="프로필 사진을 먼저 등록해 주세요.")
             ready = [outfit for outfit in outfits if not outfit.get("wish")]
             try:
+                reference = _face_image_bytes(body.face_data_url) if body.personal_model_look else None
+                if body.personal_model_look and not reference:
+                    raise HTTPException(status_code=400, detail="프로필 사진을 먼저 등록해 주세요.")
                 _apply_model_looks(
                     user.id, ready, by_id, body.gender, report=report,
                     reference_png=reference, personal=body.personal_model_look,
                     height=body.height, weight=body.weight, explicit=bool(body.include_item_ids),
                 )
             except Exception as exc:  # noqa: BLE001
-                print(f"[coordinate] model-look failed: {exc}", flush=True)
+                print(f"[coordinate] model-look failed: {type(exc).__name__} http={getattr(exc, 'status_code', None)}", flush=True)
                 if ready:
-                    report({"_look": {"id": ready[0]["id"], "error": "AI 착장 이미지를 만들지 못했어요. 다시 시도해 주세요."}})
+                    message = exc.detail if isinstance(exc, HTTPException) and exc.status_code in (400, 402, 503) else "AI 착장 이미지를 만들지 못했어요."
+                    report({"_look": {"id": ready[0]["id"], "error": message}})
 
         # 기본 착장을 먼저 만든 뒤 제안 상품컷을 왼쪽 슬롯부터 생성한다.
         for outfit, combo, wish, wish_item in wish_jobs:

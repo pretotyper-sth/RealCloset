@@ -2,7 +2,7 @@ import ast
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel
 
@@ -41,7 +41,7 @@ class ItemVisibilityTests(unittest.TestCase):
         cls.module = compile(ast.Module(body=nodes, type_ignores=[]), '<live-item-visibility>', 'exec')
     def setUp(self):
         self.store = Store()
-        self.env = {'Any': Any, 'BaseModel': BaseModel, 'UserContext': SimpleNamespace, 'Depends': lambda x: None, 'current_user': lambda: None, 'supabase_admin': self.store, 'HTTPException': HTTPException, '_category_display': lambda x: x, '_canonicalize_color': lambda x: x, '_clean_seasons': lambda x: x or [], 'CATEGORY_KO': [], 'CATEGORY_EN': {}}
+        self.env = {'Any': Any, 'Literal': Literal, 'BaseModel': BaseModel, 'UserContext': SimpleNamespace, 'Depends': lambda x: None, 'current_user': lambda: None, 'supabase_admin': self.store, 'HTTPException': HTTPException, '_category_display': lambda x: x, '_canonicalize_color': lambda x: x, '_clean_seasons': lambda x: x or [], 'CATEGORY_KO': [], 'CATEGORY_EN': {}}
         exec(self.module, self.env)
     def test_visibility_round_trip_preserves_existing_metadata(self):
         self.assertFalse(self.env['live_item_payload'](self.store.row)['public'])

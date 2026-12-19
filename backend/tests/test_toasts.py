@@ -42,5 +42,5 @@ class ShortenerTest(unittest.TestCase):
     def test_app_shortens_long_messages(self):
         src = PROTO.joinpath("09-app.jsx").read_text()
         self.assertIn("const shortToast", src)
-        self.assertIn("setToast({ msg: shortToast(msg)", src)
+        self.assertIn("setToast({ msg: extended ? msg : shortToast(msg)", src)
         self.assertIn("코드:", src)   # 개발용 코드는 토스트에서 떼어낸다

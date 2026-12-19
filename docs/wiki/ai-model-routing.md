@@ -60,3 +60,10 @@
 - 배포 시 `backend/app/main.py:5931`의 `/health`에서 `flux`와 `google_lite` 두 값이 true인지 확인한다. 키의 존재만 확인한다. 잔액과 실제 생성 성공 여부는 별도 검증이 필요하다.
 - `frontend/src/proto/06-today.jsx:124`의 카드에서만 상품 이미지 하단에 버튼 높이와 여백을 확보한다. `frontend/src/look-layout.js:18`에서 기본 조합의 신발 크기를 유지한다. `frontend/src/proto/05-screens-cde.jsx:339`에서 크기별 배치와 캐시를 구분한다. 착장 원본과 확대 화면은 유지한다.
 - 모자나 겉옷을 함께 보여 줄 때는 `frontend/src/look-layout.js:49`의 `productSlots`가 실제 상품 윤곽을 바탕으로 모자·상의·겉옷을 한 열에 배치한다. 바지와 신발은 오른쪽에 둔다. 원피스와 아우터가 함께 있으면 원피스가 오른쪽으로 이동한다. `frontend/tests/look-flatlay.test.mjs:62`에서 6개 조합과 5개 여백 조건으로 겹침을 검사한다.
+
+## 코디와 착장 생성 실패 구분 (2026-12-20)
+
+- 운영 버전 `1f7babd`의 12월 18일 로그에서 코디 4개가 먼저 만들어지고 Google Lite 이미지 요청이 실패했다. 재시도 두 번에도 Lite 실패가 기록됐다. 스트림의 HTTP 200은 생성 성공을 보장하지 않는다. 당시 로그만으로 공급자의 세부 응답 코드는 알 수 없다.
+- 개인화 원본이 WebP나 JPEG라면 요청에도 해당 형식을 명시한다. 데님은 Lite, 나머지는 FLUX를 유지한다. 유료 POST는 자동 재호출하지 않는다. 상품컷 다운로드만 일시 오류 때 한 번 더 시도한다. 근거는 `backend/app/lite_images.py:45`, `backend/app/main.py:5402`, `backend/app/main.py:9448`이다.
+- 프로필을 읽지 못하거나 착장 생성에 실패해도 코디 목록을 반환한다. 실패한 카드의 진행 상태를 지우고 재시도는 사용자에게 맡긴다. 오류 기록은 모델명, 단계, 상태 코드, 오류 종류와 소요 시간으로 제한한다. 회귀 검사는 `backend/tests/test_live_coordinate_pipeline.py:220`, `frontend/tests/model-look-failure.test.mjs:35`에 있다.
+- 공유 코디와 비교 코디, 프로필, 친구 투표에 포함된 상품은 공개 필드만 보낸다. 가격과 브랜드는 상품 정보 공개를 선택한 경우에만 보낸다. 기존 저장 내용에도 조회 시 적용한다. 근거는 `backend/app/style_studio.py:293`이다.

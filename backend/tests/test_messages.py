@@ -44,7 +44,8 @@ class DetailStringTest(unittest.TestCase):
                         text, r"(주세요|시도해|시도하|바꾸면|알려|눌러)", f"할 일이 없다: {text}"
                     )
                     if name == "_TRYON_FAIL_MSG":
-                        self.assertEqual(text.count("\n"), 1, f"바로 보기는 두 줄이어야 한다: {text}")
+                        self.assertEqual(text.splitlines(), [text])
+                        self.assertRegex(text, r"^[^.!?]+\. [^.!?]+\.$", "한 줄에 사유와 다음 행동을 담는다")
                     self.assertLessEqual(len(text), 70, f"너무 길다: {text}")
 
     def test_our_fault_messages_do_not_blame_the_photo(self):

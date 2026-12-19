@@ -163,6 +163,8 @@ def _generate(images, prompt, width, height):
             buf = io.BytesIO()
             im.convert("RGB").save(buf, format="PNG")
         return Result(buf.getvalue(), job["id"], {"credits": job.get("cost")})
-    except requests.RequestException:
-        # Avoid logging signed result addresses.
-        raise RuntimeError("FLUX request failed") from None
+    except requests.RequestException as exc:
+        # Never log signed result addresses or upstream response text.
+        error = RuntimeError("FLUX request failed")
+        error.status_code = getattr(exc.response, "status_code", None)
+        raise error from None

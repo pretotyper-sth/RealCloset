@@ -209,6 +209,28 @@ class StudioLookPipelineTest(unittest.TestCase):
             ns['flux_looks'].generate.assert_not_called()
             ns['openai_client'].with_options.assert_not_called()
 
+    def test_denim_provider_unavailable_preserves_status_and_never_resubmits(self):
+        from fastapi import HTTPException
+        ns = pipeline_namespace()
+        ns['HTTPException'] = HTTPException
+        lite = ns['lite_images']
+        lite.configured.return_value = True
+        lite.MODEL = 'gemini-3.1-flash-lite-image'
+        error = RuntimeError('private request')
+        error.status_code = 429
+        lite.generate.side_effect = error
+        ns['_garment_edit_images'].return_value = [io.BytesIO(studio_look(160, 200, (48, 12, 112, 192)))]
+        row = dict(category='bottom', name='데님', storage_path='pants')
+        logs = io.StringIO()
+        with contextlib.redirect_stdout(logs), self.assertRaises(HTTPException) as failure:
+            ns['generate_model_look_image']('u', ['p'], [row], 'm', explicit=True)
+        self.assertEqual(failure.exception.status_code, 503)
+        self.assertIn('http=429', logs.getvalue())
+        self.assertNotIn('private request', logs.getvalue())
+        lite.generate.assert_called_once()
+        ns['flux_looks'].generate.assert_not_called()
+        ns['upload_bytes'].assert_not_called()
+
     def test_manual_look_distinguishes_missing_provider_from_credit_limit(self):
         from fastapi import HTTPException
         ns = pipeline_namespace()

@@ -3,6 +3,9 @@
 import ast
 import base64
 import io
+import hashlib
+from types import SimpleNamespace
+from unittest.mock import Mock
 import unittest
 from pathlib import Path
 
@@ -55,11 +58,21 @@ class ProfileAvatarTest(unittest.TestCase):
 
     def test_endpoint_stores_url_on_account(self):
         self.assertIn("@app.post(\"/api/live/profile/avatar\")", self.src)
-        self.assertIn("_patch_user_prefs", self.src)
-        self.assertIn("{user.id}/profile/avatar-", self.src)
-        self.assertIn("live_tryon_body", self.src)
-        start = self.src.index("def live_tryon_body")
-        chunk = self.src[start:start + 400]
+        functions = {n.name: n for n in ast.parse(self.src).body if isinstance(n, ast.FunctionDef)}
+        endpoint = functions["live_profile_avatar"]
+        endpoint.decorator_list = []
+        ns = dict(self.ns, hashlib=hashlib, require_supabase=Mock(), to_webp=Mock(return_value=b"webp"),
+                  upload_bytes=Mock(return_value="https://example.org/photo.webp"), _patch_user_prefs=Mock(),
+                  Depends=lambda f: None, current_user=None, ProfileAvatarIn=object, UserContext=object, Any=object)
+        exec(compile(ast.Module(body=[endpoint], type_ignores=[]), "<avatar>", "exec"), ns)
+        for slot, stem in [("self", "avatar"), ("tryon_other", "tryon-other-avatar")]:
+            body = SimpleNamespace(image_data_url=tiny_jpeg_data_url(), slot=slot)
+            result = ns["live_profile_avatar"](body, SimpleNamespace(id="owner"))
+            self.assertRegex(ns["upload_bytes"].call_args.args[0], rf"^owner/profile/{stem}-[a-f0-9]{{12}}\.webp$")
+            prefs = {"avatar": "https://example.org/photo.webp"}
+            self.assertEqual(result["avatarUrl"], prefs["avatar"])
+            ns["_patch_user_prefs"].assert_called_with("owner", {"tryOnOther": prefs} if slot == "tryon_other" else prefs)
+        chunk = ast.get_source_segment(self.src, functions["live_tryon_body"])
         self.assertIn("_face_image_bytes", chunk)
         self.assertNotIn("_decode_data_url(body.face_data_url)", chunk)
 

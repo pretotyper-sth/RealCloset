@@ -95,7 +95,7 @@ class PickedCoordinateValidationTest(unittest.TestCase):
 
 
 class CoordinateGenerationOrderTest(unittest.TestCase):
-    def run_pipeline(self, model_look, personal=False):
+    def run_pipeline(self, model_look, personal=False, face=b'face', failure=None):
         node = next(n for n in ast.parse(MAIN_PATH.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == 'live_coordinate')
         node.decorator_list = []
         owned = [{'id': 'shirt', 'category': 'top'}, {'id': 'pants', 'category': 'bottom'}]
@@ -108,16 +108,16 @@ class CoordinateGenerationOrderTest(unittest.TestCase):
             events.append(('look-start', gender, kwargs['personal']))
             outfits[0]['lookImg'] = 'ai.png'
             kwargs['report']({'_look': {'id': outfits[0]['id'], 'lookImg': 'ai.png'}})
-        looks.side_effect = apply
+        looks.side_effect = failure or apply
         def wish(*args):
             events.append(('wish-start',))
             return None
-        ns = {'ThreadPoolExecutor': ThreadPoolExecutor, 'Any': Any, 'time': time, 'uuid': uuid, 'LiveCoordinate': object, 'UserContext': object, 'Depends': lambda x: None, 'current_user': None, 'HTTPException': HTTPException,
+        ns = {'ThreadPoolExecutor': ThreadPoolExecutor, 'Any': Any, 'time': time, 'uuid': uuid, 'LiveCoordinate': object, 'UserContext': object, 'CreditError': type('CreditError', (HTTPException,), {}), 'Depends': lambda x: None, 'current_user': None, 'HTTPException': HTTPException,
               'ensure_credits': MagicMock(), 'supabase_admin': db, '_recent_daily_exclusions': lambda *a: [], '_recent_daily_feedback': lambda *a: [], '_recent_daily_wishes': lambda *a: [],
               '_validate_picked_outfit': MagicMock(), '_combo_has_top_and_bottom': lambda *a: True, '_combo_has_unique_garment_slots': lambda *a: True,
               '_wish_live_item': lambda id, wish: {'id': id}, 'live_item_payload': lambda row: row,
               'recommend_closet': lambda *a: [{'item_ids': ['shirt','pants']}, {'item_ids': ['shirt','pants']}], '_wish_key': lambda wish: ('outer', 'coat', 'beige'), '_gap_wish': lambda *a: {'category': 'outer', 'name': 'coat'}, '_apply_wish_slot': lambda *a: None,
-              '_apply_model_looks': looks, '_face_image_bytes': lambda value: b'face', 'generate_wish_product_image': wish, '_record_recommendation_timing': MagicMock(), 'spend_credits': MagicMock(), 'stream_with_keepalive': lambda work: work(events.append)}
+              '_apply_model_looks': looks, '_face_image_bytes': lambda value: face, 'generate_wish_product_image': wish, '_record_recommendation_timing': MagicMock(), 'spend_credits': MagicMock(), 'stream_with_keepalive': lambda work: work(events.append)}
         exec(compile(ast.Module(body=[node], type_ignores=[]), '<coordinate>', 'exec'), ns)
         body = SimpleNamespace(external_only=False,anchor_id=None, personal_color='',fit='',palettes=[],gender='남성',age='',height='178',weight='72',weather=None,max_combos=2,wish_combos=1,for_date=None,exclude_item_ids=[],style='minimal',styles=[],include_item_ids=['pants'],model_look=model_look,personal_model_look=personal,face_data_url='face')
         with contextlib.redirect_stdout(io.StringIO()):
@@ -132,6 +132,18 @@ class CoordinateGenerationOrderTest(unittest.TestCase):
         self.assertEqual(looks.call_args.args[3], '남성')
         self.assertTrue(looks.call_args.kwargs['personal'])
         self.assertEqual(result['outfits'][0]['lookImg'], 'ai.png')
+
+    def test_missing_profile_and_image_failure_leave_completed_outfits_available(self):
+        for face, error in [(None, None), (b'face', RuntimeError('private payload'))]:
+            events, looks, result = self.run_pipeline(True, True, face=face, failure=error)
+            self.assertEqual(looks.call_count, int(bool(face)))
+            self.assertEqual(len(result['outfits']), 2)
+            failures = [e['_look'] for e in events if '_look' in e and 'error' in e['_look']]
+            self.assertEqual(len(failures), 1)
+            self.assertEqual(failures[0]['id'], 'look1')
+            self.assertNotIn('private', failures[0]['error'])
+            if not face:
+                self.assertIn('프로필', failures[0]['error'])
 
     def test_disabled_ai_never_starts_a_look(self):
         events, looks, result = self.run_pipeline(False)
@@ -203,3 +215,49 @@ class ExternalCoordinateItemsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LookRecoveryTest(unittest.TestCase):
+    def test_transient_read_failure_unlocks_next_request_and_reports_missing_image(self):
+        node = next(n for n in ast.parse(MAIN_PATH.read_text()).body
+                    if isinstance(n, ast.FunctionDef) and n.name == '_apply_model_looks')
+        from typing import Callable
+        events = []
+        ns = dict(Any=Any, Callable=Callable, LOOK_TEST_LIMIT=1, _LOOK_FILLING=set(),
+                  _LOOK_FILLING_LOCK=threading.Lock(), time=time, HTTPException=HTTPException,
+                  _filled_daily_looks_today=MagicMock(side_effect=[TimeoutError(), 0, 0]),
+                  billing_state=lambda uid: {'remaining': 10}, CREDIT_COSTS={'model_look': 1},
+                  _clean_wish=lambda w: w, spend_credits=MagicMock(),
+                  generate_model_look_image=MagicMock(side_effect=[None, 'saved.png']))
+        exec(compile(ast.Module(body=[node], type_ignores=[]), '<apply>', 'exec'), ns)
+        outfit = {'id': 'live-one', 'itemIds': ['shirt']}
+        def run():
+            ns['_apply_model_looks']('owner', [outfit], {'shirt': {'id': 'shirt'}}, report=events.append)
+        with self.assertRaises(TimeoutError):
+            run()
+        self.assertFalse(ns['_LOOK_FILLING'])
+        run()
+        self.assertIn('error', events[-1]['_look'])
+        ns['spend_credits'].assert_not_called()
+        run()
+        self.assertEqual(events[-1]['_look']['lookImg'], 'saved.png')
+        ns['spend_credits'].assert_called_once()
+        self.assertFalse(ns['_LOOK_FILLING'])
+
+    def test_product_read_retries_transient_errors_without_resubmitting_generation(self):
+        from PIL import Image
+        names = ('_garment_edit_images', '_png_named')
+        body = [n for n in ast.parse(MAIN_PATH.read_text()).body if isinstance(n, ast.FunctionDef) and n.name in names]
+        db = MagicMock()
+        ns = dict(Any=Any, io=io, Image=Image, ThreadPoolExecutor=ThreadPoolExecutor, supabase_admin=db,
+                  SUPABASE_BUCKET='bucket', _ranked_garments=lambda rows: rows, _category_key=lambda c: c)
+        exec(compile(ast.Module(body=body, type_ignores=[]), '<products>', 'exec'), ns)
+        buf = io.BytesIO()
+        Image.new('RGB', (5, 5)).save(buf, 'PNG')
+        download = db.storage.from_.return_value.download
+        download.side_effect = [TimeoutError(), buf.getvalue(), HTTPException(404)]
+        rows = [dict(category='top', storage_path='item')]
+        self.assertEqual(ns['_garment_edit_images'](rows)[0].name, '02-top.png')
+        self.assertEqual(download.call_count, 2)
+        self.assertEqual(ns['_garment_edit_images'](rows), [])
+        self.assertEqual(download.call_count, 3)

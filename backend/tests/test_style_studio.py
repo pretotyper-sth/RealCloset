@@ -1,4 +1,6 @@
+import os
 import tempfile
+from unittest.mock import patch
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -8,10 +10,11 @@ from app import style_studio
 
 A = {'X-Studio-Owner': 'a' * 48}
 B = {'X-Studio-Owner': 'b' * 48}
-BODY = {'title': '내 스타일', 'items': [{'id': 'shirt', 'name': '셔츠', 'img': '/prototype-assets/shirt.webp', 'kind': 'sample', 'price': 99000}], 'photo': 'data:image/jpeg;base64,AAAA'}
+BODY = {'note': '오늘 입은 옷', 'title': '내 스타일', 'items': [{'id': 'shirt', 'name': '셔츠', 'img': '/prototype-assets/shirt.webp', 'kind': 'sample', 'price': 99000}], 'photo': 'data:image/jpeg;base64,AAAA'}
 
 class StudioTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, {"STYLE_STUDIO_LOCAL": "1"}))
         self.directory = tempfile.TemporaryDirectory()
         self.previous = style_studio._DB
         style_studio._DB = Path(self.directory.name) / 'studio.sqlite3'
@@ -37,11 +40,23 @@ class StudioTests(unittest.TestCase):
         self.assertNotIn('price', public['items'][0])
         self.assertEqual(public['items'][0]['kind'], 'sample')
         self.assertEqual(len(self.client.get('/api/studio/feed').json()['looks']), 1)
+    def assert_photo(self, url):
+        self.assertRegex(url, r'^/api/studio/media/[a-f0-9]{64}\.jpg$')
+        self.assertEqual(self.client.get(url).content, bytes(3))
+
+    def test_public_price_opt_in_does_not_disclose_notes(self):
+        item = BODY['items'][0] | {'showInfo': True, 'note': 'private', 'size': 'L'}
+        saved = self.save('optin', privacy='public', items=[item])
+        public = self.client.get('/api/studio/shared/' + saved['share'], headers=B).json()['items'][0]
+        self.assertEqual(public['price'], '99000')
+        self.assertNotIn('note', public)
+        self.assertNotIn('size', public)
+
     def test_link_unlisted_and_revoked(self):
         saved = self.save('link', privacy='link', includePhoto=True)
         url = '/api/studio/shared/' + saved['share']
         self.assertEqual(self.client.get('/api/studio/feed').json()['looks'], [])
-        self.assertEqual(self.client.get(url, headers=B).json()['photo'], BODY['photo'])
+        self.assert_photo(self.client.get(url, headers=B).json()['photo'])
         self.save('link')
         self.assertEqual(self.client.get(url, headers=B).status_code, 404)
     def test_profile_excludes_private_link_and_unpublished_items(self):
@@ -110,7 +125,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         poll = response.json()
         self.assertEqual(poll['looks'][0]['photo'], '')
-        self.assertEqual(poll['looks'][1]['photo'], BODY['photo'])
+        self.assert_photo(poll['looks'][1]['photo'])
         self.assertNotIn('note', poll['looks'][0])
         self.assertNotIn('price', poll['looks'][0]['items'][0])
         self.assertEqual(self.client.get('/api/studio/feed').json()['looks'], [])

@@ -1586,3 +1586,6 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 
 ## [2026-12-17] fix | 단독 상품컷의 경계 복원과 재등록 처리
 [[studio-cutout-fringe]]에 신발 승인본 대조와 의류·가방·모자의 적용 범위를 기록했다. 근거는 `backend/app/main.py:6642`와 `backend/tests/test_product_mask.py:424`다.
+
+## [2026-12-20] fix | 코디 결과 보존과 착장 실패 분리, 공유 상품 정보 제한
+[[ai-model-routing]]에 운영 로그, 프로필 이미지 형식, 자동 재호출 방지와 상품 공개 필드를 기록했다. 근거는 `backend/app/main.py:9763`과 `backend/app/style_studio.py:293`이다.

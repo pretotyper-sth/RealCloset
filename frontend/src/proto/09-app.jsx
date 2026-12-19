@@ -1565,9 +1565,9 @@ function App() {
   const shortToast = (msg) => {
     // 개발용 코드는 토스트에 띄우지 않는다(자세한 화면·로그에는 그대로 남는다).
     const text = String(msg || '').replace(/\s*\(코드:[^)]*\)/g, '').trim();
-    if (text.length <= 22) return text.replace(/\.$/, '');
+    if (text.length <= 20) return text.replace(/\.$/, '');
     const first = (text.split(/(?<=[.!?])\s+/)[0] || text).replace(/\.$/, '');
-    return first.length <= 22 ? first : first.slice(0, 21) + '…';
+    return first.length <= 20 ? first : first.slice(0, 19) + '…';
   };
   const showToast = useCallback((msg, icon, { extended = false, flipIcon = false } = {}) => {
     setToast({ msg: extended ? msg : shortToast(msg), icon, flipIcon });
@@ -2014,6 +2014,7 @@ function App() {
       if (!force) throw error;
       if ([
         '지금은 AI 착장 서비스를 이용할 수 없어요.',
+        '지금은 AI 착장을 만들기 어려워요. 잠시 후 다시 시도해 주세요.',
         '착장 이미지를 만들 크레딧이 부족해요.',
         '프로필 사진을 먼저 등록해 주세요.',
         '네트워크 연결이 불안정해요. 잠시 후 다시 시도해 주세요.',
@@ -2088,7 +2089,7 @@ function App() {
       personalModelLook: true, personalModelLookDontAsk: !!draft.dontAsk,
       ...(avatarChanged ? { tryOnBody: '', tryOnFrame: '', tryOnCut: '', tryOnRev: '', tryOnAssets: emptyTryOnAssets() } : {}),
     };
-    setPrefs(np); persistPrefs(np); setPersonalSetupOpen(false); showToast('다음 AI 착장부터 내 정보를 반영해요', 'check');
+    setPrefs(np); persistPrefs(np); setPersonalSetupOpen(false); showToast('다음 착장부터 내 정보를 반영해요', 'check');
   };
 
   const requestDailyOutfits = async (style = preferredDailyStyle, opts = {}) => {
@@ -2232,6 +2233,8 @@ function App() {
         stampOutfitStyle([row.outfit]);
         queueDailyOutfits({ outfits: [row.outfit], items: row.items || [] });
       };
+      // 코디 요청에서 이미 착장 한 장을 처리한다. 실패해도 자동으로 다시 결제하지 않는다.
+      let lookError = '';
       const onLook = row => {
         if (!row || !row.id) return;
         if (row.lookImg) {
@@ -2242,7 +2245,7 @@ function App() {
           (LB_DATA.DAILY || []).forEach(o => { if (o.id === row.id) o.lookImg = row.lookImg; });
           cacheDaily();
         } else if (row.stage) LB_DATA.LOOK_STAGE[row.id] = row.stage;
-        else if (row.error) { delete LB_DATA.LOOK_STAGE[row.id]; showToast(row.error); }
+        else if (row.error) { delete LB_DATA.LOOK_STAGE[row.id]; lookError = row.error; showToast(lookError, undefined, { extended: true }); }
         bumpDaily();
       };
       const onWish = (row) => {
@@ -2287,11 +2290,8 @@ function App() {
         pruneDailyAgainstOwned(items);
         cacheDaily();
         bumpDaily();
-        if (revealedAddedCount) showToast(`${revealedAddedCount}개 더 가져왔어요`, 'sparkle');
-        else if (!quiet) showToast('더 만들 조합이 없어요');
-        if (prefs.modelLook) {
-          applyModelLooks(LB_DATA.DAILY.filter((o) => !o.lookImg && !outfitWishPending(o)));
-        }
+        if (!lookError && revealedAddedCount) showToast(`${revealedAddedCount}개 더 가져왔어요`, 'sparkle');
+        else if (!lookError && !quiet) showToast('더 만들 조합이 없어요');
         return { added: revealedAddedCount, wardrobeGrew };
       }
       // force여도 당일 이력이 있으면 전체 리셋 대신 추가만 (위에서 처리). 여기 도달 = 오늘 첫 추천.
@@ -2326,10 +2326,7 @@ function App() {
       cacheDaily();
       bumpDaily();
       reloadBilling();
-      if (!quiet) showToast('오늘의 코디를 만들었어요', 'sparkle');
-      if (prefs.modelLook) {
-        applyModelLooks(LB_DATA.DAILY.filter((o) => !o.lookImg && !outfitWishPending(o)));
-      }
+      if (!lookError && !quiet) showToast('오늘의 코디를 만들었어요', 'sparkle');
       return { added: revealedAddedCount, wardrobeGrew: false };
     } catch (e) {
       setDailyAllowed(false);
@@ -2757,7 +2754,7 @@ function App() {
         setItems((arr) => arr.map((it) => it.id === itemId ? { ...it, ...res.item } : it));
         setArchived((arr) => arr.map((it) => it.id === itemId ? { ...it, ...res.item } : it));
       }
-    } catch (e) { if(typeof draft.public==='boolean'){setItems(list=>list.map(x=>x.id===itemId?{...x,public:item?.public===true}:x));showToast('공개 범위를 저장하지 못했어요. 다시 시도해 주세요.');} }
+    } catch (e) { if(typeof draft.public==='boolean'){setItems(list=>list.map(x=>x.id===itemId?{...x,public:item?.public===true}:x));showToast('공개 범위를 저장하지 못했어요');} }
   };
 
   // 옷장에서 고른 옷으로 코디 추천 — 탭을 바꾸지 않고 모달로 보여준다. 옷장에서
@@ -2993,7 +2990,7 @@ function App() {
       showToast('옷장에 ' + finalList.length + '개 담았어요', 'check');
       return true;
     } catch (e) {
-      showToast(e.message || '옷장에 저장하지 못했어요. 다시 눌러 주세요.');
+      showToast(e.message || '옷장에 저장하지 못했어요');
       return false;
     }
   };
