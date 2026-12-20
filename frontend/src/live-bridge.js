@@ -210,14 +210,34 @@ function installFetchBridge() {
     }
     if (url.split('?')[0] === '/api/live/weather') return send(null)
     const token = await ensureToken()
-    let res = await send(token)
-    // Read requests can recover from a temporary authentication outage without changing the session.
-    if ((init.method || input?.method || 'GET').toUpperCase() === 'GET') {
-      for (const delay of [450, 1200]) {
-        if (res.status !== 503) break
-        await new Promise(resolve => setTimeout(resolve, delay))
-        if (init.signal?.aborted || await ensureToken() !== token) return res
+    const read = (init.method || input?.method || 'GET').toUpperCase() === 'GET'
+    // Cold starts can outlast the first CORS preflight. Recover even if /health was blocked.
+    const startup = read && ['/api/live/wardrobe', '/api/live/outfits', '/api/live/billing'].includes(url.split('?')[0])
+    const delays = startup ? [800, 1600, 3200, 6400, 10000, 12000, 12000, 12000] : [450, 1200]
+    const deadline = Date.now() + 60000
+    let res
+    for (let attempt = 0; ; attempt++) {
+      try {
         res = await send(token)
+        if (!read || ![502, 503, 504].includes(res.status)) break
+      } catch (error) {
+        if (!startup || error?.name !== 'TypeError' || init.signal?.aborted) throw error
+        res = null
+      }
+      const delay = delays[attempt]
+      const offline = window.navigator?.onLine === false
+      if (offline || delay == null || Date.now() + delay > deadline) {
+        if (!startup) break
+        const error = new Error(offline ? '인터넷 연결을 확인해 주세요' : '서버에 연결하지 못했어요')
+        error.name = 'LiveReadError'
+        throw error
+      }
+      await new Promise(resolve => setTimeout(resolve, delay))
+      if (init.signal?.aborted || await ensureToken() !== token) {
+        if (res) return res
+        const error = new Error('요청이 중단됐어요')
+        error.name = 'LiveReadError'
+        throw error
       }
     }
     // 401은 대부분 토큰이 죽은 것이다. 그냥 두면 탭을 열어둔 사이 세션이 만료됐을 때
@@ -249,7 +269,7 @@ export function initLiveBridge() {
   addPreconnect(API_BASE)
   addPreconnect(SUPABASE_URL)
   // Render 무료 플랜은 잠든 뒤 첫 요청이 실패한다. 인증 없는 /health로 먼저 깨운다.
-  window.fetch(`${API_BASE}/health`).catch(() => {})
+  window.fetch(`${API_BASE}/health`, { cache: 'no-store' }).catch(() => {})
   // fire-and-forget: don't await, so module import + render start immediately
   ensureToken().catch(() => {
     /* offline / not configured — prototype falls back to sample data */

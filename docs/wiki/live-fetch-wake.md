@@ -14,3 +14,11 @@ CORS preflight(OPTIONS)가 나갔다. Render가 잠든 뒤 그 OPTIONS가 실패
 근거: `frontend/src/proto/09-app.jsx` `liveJSON`;
 `frontend/src/live-bridge.js` `initLiveBridge`;
 `backend/app/main.py` `FRONTEND_ORIGINS`.
+
+## 2026-12-20 운영 재점검
+
+운영 버전 `1f7babd`에서 Render가 15:47에 종료된 뒤 16:27에 다시 기동했다. 첫 DB 상태 확인은 40.1초 뒤 HTTP 200이었다. 이후 허용된 운영 도메인의 사전 요청과 로그인한 옷장·코디·이용량 조회는 정상 응답했다. Aside에서는 별도 `/health` 요청이 한 차례 `ERR_BLOCKED_BY_CLIENT`로 끝났다. 사용자 탭에서 발생한 개별 오류의 코드는 확인하지 못했다.
+
+- 기존에는 즉시 실패할 때 0.8초와 1.6초 후에만 재시도했다. `frontend/src/live-bridge.js:215`에서 옷장·코디 목록·이용량 GET은 연결 예외나 502·503·504일 때만 같은 세션에서 간격을 늘려 재시도한다. 재시도 대기 합계는 최대 58초이고 60초를 넘길 다음 대기는 시작하지 않는다. 진행 중인 요청 시간은 별도다.
+- `/health` 성공을 전제로 하지 않는다. 오프라인·세션 변경·취소 시 추가 조회를 중단한다. 정상일 때는 대기하지 않는다.
+- `frontend/src/proto/09-app.jsx:752`에서 복구가 끝난 조회를 다시 반복하지 않는다. 코디와 착장 생성 POST도 연결 오류로 자동 반복하지 않는다. `frontend/tests/auth-read-recovery.test.mjs`에서 40초 기동과 장애 지속, 계정 전환을 모의 검증한다.

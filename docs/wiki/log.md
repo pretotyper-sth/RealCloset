@@ -1589,3 +1589,6 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 
 ## [2026-12-20] fix | 코디 결과 보존과 착장 실패 분리, 공유 상품 정보 제한
 [[ai-model-routing]]에 운영 로그, 프로필 이미지 형식, 자동 재호출 방지와 상품 공개 필드를 기록했다. 근거는 `backend/app/main.py:9763`과 `backend/app/style_studio.py:293`이다.
+
+## [2026-12-20] fix | 절전 후 초기 접속 복구
+[[live-fetch-wake]]에 운영 기동 시간과 초기 조회의 재시도 한도, 코디 생성 중복 방지를 기록했다. 근거는 `frontend/src/live-bridge.js:215`와 `frontend/src/proto/09-app.jsx:752`이다.

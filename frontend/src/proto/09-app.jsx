@@ -748,7 +748,9 @@ async function liveJSON(url, options = {}) {
       if (e && e.name === 'AbortError') {
         throw new Error('시간이 너무 오래 걸려 중단했어요. 잠시 후 다시 시도해 주세요.');
       }
-      if (attempt < 2) {
+      // 초기 조회는 브리지에서 복구한다. 착장과 코디 생성은 응답이 끊겨도 중복 전송하지 않는다.
+      if (e?.name === 'LiveReadError') throw e;
+      if (attempt < 2 && url !== '/api/live/coordinate' && url !== '/api/live/coordinate/looks') {
         await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
         continue;
       }
@@ -1680,7 +1682,10 @@ function App() {
       else if (removed) setDailyAllowed(false);
       bumpDaily();
       return liveItems;
-    })();
+    })().catch(e => {
+      showToast(e.message || '옷장을 불러오지 못했어요');
+      return null;
+    });
 
     // 룩북을 전체 /outfits와 같이 치면 Render 한 워커를 나눠 스켈레톤이 길어진다.
     // 저장분만 먼저 그리고, 오늘 기록용 전체 목록은 그다음에 받는다.
@@ -1693,12 +1698,7 @@ function App() {
       savedOk = true;
     } catch (e) { /* 전체 목록이 이어서 채운다 */ }
 
-    let liveItems = null;
-    try {
-      liveItems = await wardrobeP;
-    } catch (e) {
-      showToast(e.message || '옷장을 불러오지 못했어요');
-    }
+    const liveItems = await wardrobeP;
 
     try {
       const outfitData = await liveJSON('/api/live/outfits');
