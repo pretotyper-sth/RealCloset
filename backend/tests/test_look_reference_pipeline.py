@@ -225,11 +225,18 @@ class StudioLookPipelineTest(unittest.TestCase):
         with contextlib.redirect_stdout(logs), self.assertRaises(HTTPException) as failure:
             ns['generate_model_look_image']('u', ['p'], [row], 'm', explicit=True)
         self.assertEqual(failure.exception.status_code, 503)
+        self.assertIn('일시적으로 제한', failure.exception.detail)
         self.assertIn('http=429', logs.getvalue())
         self.assertNotIn('private request', logs.getvalue())
         lite.generate.assert_called_once()
         ns['flux_looks'].generate.assert_not_called()
         ns['upload_bytes'].assert_not_called()
+
+        with self.assertRaises(HTTPException) as automatic:
+            ns['generate_model_look_image']('u', ['p'], [row], 'm', explicit=False)
+        self.assertEqual(automatic.exception.detail, failure.exception.detail)
+        self.assertEqual(lite.generate.call_count, 2)
+        ns['flux_looks'].generate.assert_not_called()
 
     def test_manual_look_distinguishes_missing_provider_from_credit_limit(self):
         from fastapi import HTTPException

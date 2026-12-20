@@ -35,6 +35,35 @@ def _png(raw: bytes, ratio: str) -> bytes:
         return out.getvalue()
 
 
+def _quota_reason(response) -> str:
+    """로그에는 제공자 응답 원문이나 식별자를 남기지 않는다."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return "unknown"
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if not isinstance(error, dict):
+        return "unknown"
+    details = error.get("details")
+    hints = [str(error.get("message", ""))]
+    for detail in details if isinstance(details, list) else ():
+        if not isinstance(detail, dict):
+            continue
+        hints.append(str(detail.get("reason", "")))
+        violations = detail.get("violations")
+        for violation in violations if isinstance(violations, list) else ():
+            if isinstance(violation, dict):
+                hints.append(str(violation.get("quotaId", "")))
+    hint = "".join(c for c in " ".join(hints).lower() if c.isalpha())
+    for token, reason in (
+        ("spend", "spend_limit"), ("billing", "billing"), ("perday", "daily"),
+        ("perminute", "minute"), ("capacity", "capacity"), ("ratelimit", "rate_limit"),
+    ):
+        if token in hint:
+            return reason
+    return "unknown"
+
+
 def generate(images: list[bytes], prompt: str, ratio: str) -> Result:
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key or not images:
@@ -58,6 +87,8 @@ def generate(images: list[bytes], prompt: str, ratio: str) -> Result:
         if response.status_code != 200:
             error = RuntimeError("Lite generation failed")
             error.status_code = response.status_code
+            if response.status_code == 429:
+                print(f"[lite] http=429 reason={_quota_reason(response)}", flush=True)
             raise error
         data = response.json()
     except requests.RequestException:

@@ -1595,3 +1595,7 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 
 ## [2026-12-20] fix | 활동 중인 화면에서만 절전 방지
 [[live-fetch-wake]]에 12분 간격 상한과 탭 간 중복 방지, 공유 무료 시간 제약을 기록했다. `frontend/src/live-activity.js:5`와 `backend/app/main.py:5958` 참고.
+
+## [2026-12-20] ingest | 무료 서버 상태 확인과 착장 요청 제한 안내
+
+- [live-fetch-wake](live-fetch-wake.md)에 전용 서버 전환 조건, 가동 확인 주기 및 이미지 생성 제한 안내를 추가했다. 근거는 `.github/workflows/service-monitor.yml:6`, `backend/app/lite_images.py:38`, `frontend/src/proto/09-app.jsx:1577`이다.

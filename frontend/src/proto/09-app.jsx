@@ -1561,7 +1561,7 @@ function App() {
     Object.entries(tone).forEach(([k, v]) => r.setProperty(k, v));
   }, [t.accent, t.tone]);
 
-  // 토스트는 1.9초 스쳐 가는 알림이다. 모바일에서 한 줄을 넘기면 읽기도 전에 사라지고
+  // 일반 토스트는 2.9초 스쳐 가는 알림이다. 모바일에서 한 줄을 넘기면 읽기도 전에 사라지고
   // 화면만 가린다. 서버 문구처럼 두세 문장짜리가 들어오면 첫 문장만 띄운다 —
   // 자세한 안내가 필요한 자리(추가 시트·일괄 등록 목록)에는 전체 문장이 그대로 남는다.
   const shortToast = (msg) => {
@@ -1574,7 +1574,7 @@ function App() {
   const showToast = useCallback((msg, icon, { extended = false, flipIcon = false } = {}) => {
     setToast({ msg: extended ? msg : shortToast(msg), icon, flipIcon });
     clearTimeout(toastT.current);
-    toastT.current = setTimeout(() => setToast(null), extended ? 4000 : 1900);
+    toastT.current = setTimeout(() => setToast(null), extended ? 5000 : 2900);
   }, []);
 
   const putLiveItems = useCallback((list, prepend = false) => {
@@ -2015,6 +2015,7 @@ function App() {
       if ([
         '지금은 AI 착장 서비스를 이용할 수 없어요.',
         '지금은 AI 착장을 만들기 어려워요. 잠시 후 다시 시도해 주세요.',
+        'AI 착장 요청이 일시적으로 제한됐어요. 잠시 후 다시 시도해 주세요.',
         '착장 이미지를 만들 크레딧이 부족해요.',
         '프로필 사진을 먼저 등록해 주세요.',
         '네트워크 연결이 불안정해요. 잠시 후 다시 시도해 주세요.',

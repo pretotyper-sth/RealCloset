@@ -5835,7 +5835,9 @@ def generate_model_look_image(
         status = getattr(exc, "status_code", None)
         print(f"[model-look] model={look_model} stage={marks[-1][0] if marks else 'start'} "
               f"http={status} error={type(exc).__name__} duration_ms={ms}", flush=True)
-        if explicit and marks and marks[-1][0] == "dress" and status in (429, 500, 502, 503, 504):
+        if marks and marks[-1][0] == "dress" and status == 429:
+            raise HTTPException(503, "AI 착장 요청이 일시적으로 제한됐어요. 잠시 후 다시 시도해 주세요.") from exc
+        if explicit and marks and marks[-1][0] == "dress" and status in (500, 502, 503, 504):
             raise HTTPException(503, "지금은 AI 착장을 만들기 어려워요. 잠시 후 다시 시도해 주세요.") from exc
         return None
 
@@ -9554,7 +9556,8 @@ def _apply_model_looks(
             except Exception as exc:  # noqa: BLE001
                 print(f"[model-look] sequential skip: {type(exc).__name__} http={getattr(exc, 'status_code', None)}", flush=True)
                 if report and not explicit:
-                    report({"_look": {"id": outfit.get("id"), "error": "AI 착장 이미지를 만들지 못했어요."}})
+                    message = exc.detail if isinstance(exc, HTTPException) and exc.status_code == 503 else "AI 착장 이미지를 만들지 못했어요."
+                    report({"_look": {"id": outfit.get("id"), "error": message}})
                 if explicit:
                     if isinstance(exc, HTTPException):
                         raise

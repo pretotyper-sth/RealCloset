@@ -30,3 +30,9 @@ CORS preflight(OPTIONS)가 나갔다. Render가 잠든 뒤 그 OPTIONS가 실패
 - 첫 진입, 탭 복귀, 클릭·키보드·스크롤·터치 조작 시 화면이 보이고 온라인이면 마지막 요청 시각을 확인한다. 12분 이상 지났으면 인증 없는 HEAD 요청을 한 번 보낸다. 주기 타이머는 없다. 다른 탭과 마지막 시각만 공유한다. 저장소를 쓸 수 없을 때만 탭 단위로 제한한다. 실패한 요청도 12분 안에 반복하지 않는다. 기존 API 성공도 활동으로 센다.
 - 공개 상태 확인 경로는 그대로 둔다. 앱 전용 HEAD /api/live/awake 응답은 204이며 본문·DB·AI 호출이 없다. 이 방식은 이미 절전 중인 서버의 첫 기동 시간까지 없애지 않는다.
 - 근거는 `frontend/src/live-activity.js:5`, `frontend/src/live-bridge.js:211`, `backend/app/main.py:5958`, `frontend/tests/live-activity.test.mjs:1`이다.
+
+## 2026-12-20 전용 서버 전환과 착장 오류 분리
+
+- RealCloset 전용 무료 워크스페이스에서 서비스가 준비되면 운영용 VITE_API_BASE_URL과 GitHub Actions 저장소 변수 REALCLOSET_API_URL에 같은 API 주소를 끝 슬래시 없이 지정한다. 기존 DB와 버킷을 유지한다. 기존 서버는 새 서버의 DB·CORS·인증 조회 확인 전에 중단하지 않는다.
+- `.github/workflows/service-monitor.yml:6`에서 저장소 변수가 설정된 경우에만 5분 간격으로 본문 없는 HEAD 요청을 보내 204를 확인한다. 실행이 지연되면 절전 가능성이 남는다. `.github/workflows/supabase-keepalive.yml:12`의 DB 확인은 6시간 간격을 유지한다. 변수 설정 전에는 기존 API를 확인한다.
+- `backend/app/lite_images.py:38`에서 429 사유를 고정된 분류명으로만 기록한다. 응답에 근거가 없으면 unknown으로 남긴다. `backend/app/main.py:5838`에서 자동·수동 모두 일시 제한을 안내한다. 추가 이미지 호출은 없다. 일반 알림은 2.9초, 긴 안내는 5초다. 근거는 `frontend/src/proto/09-app.jsx:1577`이다.

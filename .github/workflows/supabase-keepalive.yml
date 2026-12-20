@@ -9,6 +9,8 @@ permissions: {}
 
 jobs:
   ping:
+    env:
+      API_URL: ${{ vars.REALCLOSET_API_URL || 'https://lookbox-w1st.onrender.com' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -18,5 +20,5 @@ jobs:
           set -euo pipefail
           curl --fail --silent --show-error --retry 3 --retry-all-errors \
             --retry-delay 10 --connect-timeout 15 --max-time 60 \
-            'https://lookbox-w1st.onrender.com/health?db=true' \
+            "$API_URL/health?db=true" \
             | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data.get("ok") is True and data.get("database") is True, "Database check failed"; print("API and Supabase database are reachable")'

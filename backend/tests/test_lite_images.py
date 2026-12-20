@@ -55,3 +55,20 @@ def test_lite_preserves_avatar_bytes_with_matching_content_type(monkeypatch):
     assert [p['inlineData']['mimeType'] for p in parts] == ['image/webp', 'image/jpeg', 'image/png']
     assert [base64.b64decode(p['inlineData']['data']) for p in parts] == images
     assert post.call_count == 1
+
+
+@pytest.mark.parametrize("payload,reason", [
+    ({"error": {"details": [{"violations": [{"quotaId": "ImagesPerDayPerProject"}]}]}}, "daily"),
+    ({"error": {"message": "private input per minute"}}, "minute"),
+    ({"error": {"message": "private input spend limit"}}, "spend_limit"),
+    ({"error": {"details": None}}, "unknown"),
+    (None, "unknown"),
+])
+def test_lite_429_logs_only_safe_reason(monkeypatch, capsys, payload, reason):
+    response = Mock(status_code=429)
+    response.json.return_value = payload
+    monkeypatch.setattr(lite_images.requests, "post", Mock(return_value=response))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only")
+    with pytest.raises(RuntimeError):
+        lite_images.generate([b"face"], "personal input", "4:5")
+    assert capsys.readouterr().out.strip() == f"[lite] http=429 reason={reason}"

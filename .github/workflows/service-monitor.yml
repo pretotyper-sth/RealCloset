@@ -1,0 +1,33 @@
+name: RealCloset API availability
+
+# RealCloset 운영용. 인증·DB·AI 없이 204만 확인한다.
+# 별도 가동 시간 모니터로 이관하면 제거한다. 2027-03-20 유지 여부 점검.
+on:
+  schedule:
+    - cron: '2-57/5 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/service-monitor.yml']
+
+permissions: {}
+
+concurrency:
+  group: realcloset-api-availability
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: vars.REALCLOSET_API_URL != ''
+    env:
+      API_URL: ${{ vars.REALCLOSET_API_URL }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check the API without accessing user data
+        run: |
+          status=$(curl --silent --show-error --head --output /dev/null \
+            --connect-timeout 12 --max-time 65 --retry 1 --retry-delay 5 \
+            --write-out '%{http_code}' "$API_URL/api/live/awake")
+          echo "HTTP $status"
+          test "$status" = 204

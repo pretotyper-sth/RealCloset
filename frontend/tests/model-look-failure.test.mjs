@@ -13,6 +13,7 @@ test('manual image generation reports both request failures and missing images',
   const liveJSON = async () => {
     if (++requests === 1) throw new Error('Internal provider error');
     if (requests === 3) throw new Error('지금은 AI 착장 서비스를 이용할 수 없어요.');
+    if (requests === 5) throw new Error('AI 착장 요청이 일시적으로 제한됐어요. 잠시 후 다시 시도해 주세요.');
     if (requests === 4) throw new Error('착장 이미지를 만들 크레딧이 부족해요.');
     return { outfits: [{ id: outfit.id, lookImg: null }] };
   };
@@ -29,6 +30,8 @@ test('manual image generation reports both request failures and missing images',
   assert.equal(await apply(outfit, true), 0);
   assert.equal(await apply(outfit, true), 0);
   assert.deepEqual(toasts.slice(2), ['지금은 AI 착장 서비스를 이용할 수 없어요.', '착장 이미지를 만들 크레딧이 부족해요.']);
+  assert.equal(await apply(outfit, true), 0);
+  assert.equal(toasts.at(-1), 'AI 착장 요청이 일시적으로 제한됐어요. 잠시 후 다시 시도해 주세요.');
   assert.deepEqual(data.LOOK_STAGE, {});
 });
 
@@ -69,4 +72,23 @@ test('daily and additional outfits remain available after a failed image, withou
     assert.deepEqual(LB_DATA.LOOK_STAGE, {});
     assert.equal(DAILY.at(-1).id, 'new');
   }
+});
+
+test('a replacement toast gets its entire display time', () => {
+  const start = source.indexOf('  const shortToast =');
+  const end = source.indexOf('  }, []);', source.indexOf('  const showToast =', start)) + '  }, []);'.length;
+  let current;
+  const pending = new Map();
+  const show = new Function('toastT', 'setToast', 'useCallback', 'setTimeout', 'clearTimeout',
+    source.slice(start, end) + '\nreturn showToast;')(
+      {}, t => { current = t; }, cb => cb,
+      (cb, ms) => { pending.set(cb, ms); return cb; }, cb => pending.delete(cb));
+  show('저장했어요');
+  assert.deepEqual([...pending.values()], [2900]);
+  const message = 'AI 착장 요청이 일시적으로 제한됐어요. 잠시 후 다시 시도해 주세요.';
+  show(message, undefined, { extended: true });
+  assert.deepEqual([...pending.values()], [5000]);
+  assert.equal(current.msg, message);
+  pending.keys().next().value();
+  assert.equal(current, null);
 });
