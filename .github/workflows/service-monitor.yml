@@ -18,9 +18,8 @@ concurrency:
 
 jobs:
   probe:
-    if: vars.REALCLOSET_API_URL != ''
     env:
-      API_URL: ${{ vars.REALCLOSET_API_URL }}
+      API_URL: https://realcloset-api.onrender.com
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

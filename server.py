@@ -995,7 +995,7 @@ def track():
 
 # AI 사용량·비용은 이 Flask 앱(tracker.db)이 아니라 서비스 백엔드(Supabase)에 쌓인다.
 # 대시보드가 직접 부르면 CORS와 토큰 노출이 걸리므로 여기서 프록시한다.
-LOOKBOX_API_BASE = os.environ.get('LOOKBOX_API_BASE', 'https://lookbox-w1st.onrender.com').rstrip('/')
+LOOKBOX_API_BASE = os.environ.get('LOOKBOX_API_BASE', 'https://realcloset-api.onrender.com').rstrip('/')
 LOOKBOX_ADMIN_TOKEN = os.environ.get('ADMIN_TOKEN', '').strip()
 
 

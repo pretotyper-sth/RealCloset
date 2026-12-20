@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   ping:
     env:
-      API_URL: ${{ vars.REALCLOSET_API_URL || 'https://lookbox-w1st.onrender.com' }}
+      API_URL: https://realcloset-api.onrender.com
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
