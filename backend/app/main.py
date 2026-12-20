@@ -5954,6 +5954,12 @@ def _weather_for_location(latitude: float | None = None, longitude: float | None
     return weather
 
 
+@app.head("/api/live/awake", include_in_schema=False)
+async def live_awake() -> Response:
+    """활성 화면의 절전 방지 요청은 인증, DB, AI를 사용하지 않는다."""
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/health")
 def health(db: bool = False) -> dict[str, Any]:
     if db:

@@ -1592,3 +1592,6 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 
 ## [2026-12-20] fix | 절전 후 초기 접속 복구
 [[live-fetch-wake]]에 운영 기동 시간과 초기 조회의 재시도 한도, 코디 생성 중복 방지를 기록했다. 근거는 `frontend/src/live-bridge.js:215`와 `frontend/src/proto/09-app.jsx:752`이다.
+
+## [2026-12-20] fix | 활동 중인 화면에서만 절전 방지
+[[live-fetch-wake]]에 12분 간격 상한과 탭 간 중복 방지, 공유 무료 시간 제약을 기록했다. `frontend/src/live-activity.js:5`와 `backend/app/main.py:5958` 참고.

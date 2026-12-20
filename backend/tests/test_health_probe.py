@@ -21,6 +21,21 @@ class HealthProbeTests(unittest.TestCase):
                         openai_client=None, SUPABASE_URL='url', SUPABASE_SERVICE_ROLE_KEY='secret', DEPLOY_REV='revision', LOOK_TEST_LIMIT=1)
         exec(compile(ast.Module(body=[health], type_ignores=[]), '<health>', 'exec'), self.env)
 
+    def test_active_session_probe_has_no_body_or_service_dependencies(self):
+        from fastapi import FastAPI, Response
+        from fastapi.testclient import TestClient
+        tree = ast.parse((Path(__file__).parents[1] / 'app/main.py').read_text())
+        node = next(n for n in tree.body if getattr(n, 'name', '') == 'live_awake')
+        app = FastAPI()
+        exec(compile(ast.Module(body=[node], type_ignores=[]), '<awake>', 'exec'),
+             {'app': app, 'Response': Response})
+        with TestClient(app) as client:
+            response = client.head('/api/live/awake')
+            self.assertEqual(response.status_code, 204)
+            self.assertEqual(response.content, b'')
+            self.assertEqual(response.headers['cache-control'], 'no-store')
+            self.assertEqual(client.post('/api/live/awake').status_code, 405)
+
     def test_regular_health_does_not_query_database(self):
         self.env['flux_looks'].configured.return_value = False
         self.env['lite_images'].configured.return_value = True

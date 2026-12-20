@@ -22,3 +22,11 @@ CORS preflight(OPTIONS)가 나갔다. Render가 잠든 뒤 그 OPTIONS가 실패
 - 기존에는 즉시 실패할 때 0.8초와 1.6초 후에만 재시도했다. `frontend/src/live-bridge.js:215`에서 옷장·코디 목록·이용량 GET은 연결 예외나 502·503·504일 때만 같은 세션에서 간격을 늘려 재시도한다. 재시도 대기 합계는 최대 58초이고 60초를 넘길 다음 대기는 시작하지 않는다. 진행 중인 요청 시간은 별도다.
 - `/health` 성공을 전제로 하지 않는다. 오프라인·세션 변경·취소 시 추가 조회를 중단한다. 정상일 때는 대기하지 않는다.
 - `frontend/src/proto/09-app.jsx:752`에서 복구가 끝난 조회를 다시 반복하지 않는다. 코디와 착장 생성 POST도 연결 오류로 자동 반복하지 않는다. `frontend/tests/auth-read-recovery.test.mjs`에서 40초 기동과 장애 지속, 계정 전환을 모의 검증한다.
+
+## 2026-12-20 무료 인스턴스 이용 중 절전 방지
+
+- Render 무료 인스턴스는 15분 동안 요청이 없으면 절전 상태가 된다. 워크스페이스당 매월 750시간을 공유한다. [Render 무료 인스턴스 안내](https://render.com/docs/free)
+- RealCloset과 love-alarm-server가 같은 워크스페이스를 쓴다. love-alarm의 GitHub Actions 모니터는 5분 간격으로 설정되어도 실행이 지연될 수 있다. RealCloset은 상시 예약을 추가하지 않는다. 기존 6시간 간격 DB 점검은 유지한다.
+- 첫 진입, 탭 복귀, 클릭·키보드·스크롤·터치 조작 시 화면이 보이고 온라인이면 마지막 요청 시각을 확인한다. 12분 이상 지났으면 인증 없는 HEAD 요청을 한 번 보낸다. 주기 타이머는 없다. 다른 탭과 마지막 시각만 공유한다. 저장소를 쓸 수 없을 때만 탭 단위로 제한한다. 실패한 요청도 12분 안에 반복하지 않는다. 기존 API 성공도 활동으로 센다.
+- 공개 상태 확인 경로는 그대로 둔다. 앱 전용 HEAD /api/live/awake 응답은 204이며 본문·DB·AI 호출이 없다. 이 방식은 이미 절전 중인 서버의 첫 기동 시간까지 없애지 않는다.
+- 근거는 `frontend/src/live-activity.js:5`, `frontend/src/live-bridge.js:211`, `backend/app/main.py:5958`, `frontend/tests/live-activity.test.mjs:1`이다.

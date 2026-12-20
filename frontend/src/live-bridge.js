@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { installLiveActivity } from './live-activity.js'
 
 // Bridges the ported prototype (which calls same-origin `/api/live/*` with no
 // auth) to the FastAPI + Supabase backend, without touching the prototype code.
@@ -196,17 +197,19 @@ async function renewAnonymousSession() {
   }
 }
 
-function installFetchBridge() {
+function installFetchBridge(recordActivity = () => {}) {
   const original = window.fetch.bind(window)
   window.fetch = async (input, init = {}) => {
     const url = typeof input === 'string' ? input : (input && input.url) || ''
     if (!configured || (!url.startsWith('/api/live') && !(import.meta.env.PROD && url.startsWith('/api/studio')))) {
       return original(input, init)
     }
-    const send = (token) => {
+    const send = async (token) => {
       const headers = new Headers(init.headers || undefined)
       if (token) headers.set('Authorization', `Bearer ${token}`)
-      return original(`${API_BASE}${url}`, { ...init, headers })
+      const response = await original(`${API_BASE}${url}`, { ...init, headers })
+      if (response.ok) recordActivity()
+      return response
     }
     if (url.split('?')[0] === '/api/live/weather') return send(null)
     const token = await ensureToken()
@@ -265,11 +268,9 @@ export function initLiveBridge() {
     )
     return
   }
-  installFetchBridge()
   addPreconnect(API_BASE)
   addPreconnect(SUPABASE_URL)
-  // Render 무료 플랜은 잠든 뒤 첫 요청이 실패한다. 인증 없는 /health로 먼저 깨운다.
-  window.fetch(`${API_BASE}/health`, { cache: 'no-store' }).catch(() => {})
+  installFetchBridge(installLiveActivity(API_BASE))
   // fire-and-forget: don't await, so module import + render start immediately
   ensureToken().catch(() => {
     /* offline / not configured — prototype falls back to sample data */
