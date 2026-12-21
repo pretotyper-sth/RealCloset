@@ -1599,3 +1599,4 @@ Vite 동적 모듈 로드 실패를 감지하면 세션당 한 번만 페이지�
 ## [2026-12-20] ingest | 무료 서버 상태 확인과 착장 요청 제한 안내
 
 - [live-fetch-wake](live-fetch-wake.md)에 전용 서버 전환 조건, 가동 확인 주기 및 이미지 생성 제한 안내를 추가했다. 근거는 `.github/workflows/service-monitor.yml:6`, `backend/app/lite_images.py:38`, `frontend/src/proto/09-app.jsx:1577`이다.
+- 2026-12-21 [상태 점검](live-fetch-wake.md) — Actions 50690036499·50688838554의 502 재시도 연장과 DB 응답 검증 분리.

@@ -36,3 +36,7 @@ CORS preflight(OPTIONS)가 나갔다. Render가 잠든 뒤 그 OPTIONS가 실패
 - 전용 무료 워크스페이스의 싱가포르 서버는 https://realcloset-api.onrender.com 이다. Vercel의 VITE_API_BASE_URL과 `server.py:998`에서 같은 주소를 사용한다. 기존 DB와 버킷은 유지한다.
 - `.github/workflows/service-monitor.yml:6`에서 5분 간격으로 본문 없는 HEAD 요청을 보내 204를 확인한다. 실행이 지연되면 절전 가능성이 남는다. `.github/workflows/supabase-keepalive.yml:12`의 DB 확인은 같은 서버에서 6시간 간격을 유지한다.
 - `backend/app/lite_images.py:38`에서 429 사유를 고정된 분류명으로만 기록한다. 응답에 근거가 없으면 unknown으로 남긴다. `backend/app/main.py:5838`에서 자동·수동 모두 일시 제한을 안내한다. 추가 이미지 호출은 없다. 일반 알림은 2.9초, 긴 안내는 5초다. 근거는 `frontend/src/proto/09-app.jsx:1577`이다.
+
+## 2026-12-21 상태 점검 재시도
+
+Actions 실행 50690036499와 50688838554에서 HTTP 502가 반복됐다. 서버 측 원인은 미확인이다. `.github/workflows/service-monitor.yml:28`과 `.github/workflows/supabase-keepalive.yml:24`는 15초 간격으로 최대 180초 동안 재시도를 시작한다. 마지막 요청은 별도 제한 시간까지 진행될 수 있다. DB 응답은 curl 성공 후에만 읽는다. 각 점검 파일을 main에 반영하면 해당 점검이 실행된다.
