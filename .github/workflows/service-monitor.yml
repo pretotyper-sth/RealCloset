@@ -25,8 +25,10 @@ jobs:
     steps:
       - name: Check the API without accessing user data
         run: |
-          status=$(curl --fail --silent --show-error --head --output /dev/null \
+          headers="$RUNNER_TEMP/probe-headers"
+          # Keep only proxy request IDs and status codes from each attempt.
+          trap 'grep -Ei "^(HTTP/|rndr-id:|cf-ray:|x-render-origin-server:|date:)" "$headers" || true' EXIT
+          status=$(curl --write-out "%{http_code}" --dump-header "$headers" --fail --silent --show-error --head --output /dev/null \
             --connect-timeout 12 --max-time 65 --retry 12 --retry-delay 15 --retry-max-time 180 \
-            --write-out '%{http_code}' "$API_URL/api/live/awake")
-          echo "HTTP $status"
+            "$API_URL/api/live/awake")
           test "$status" = 204

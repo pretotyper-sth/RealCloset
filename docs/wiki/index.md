@@ -78,7 +78,7 @@ link with `[[page-name]]` · append every operation to [log.md](log.md).
 ## Gotchas
 - [recent-tag-field-scroll](recent-tag-field-scroll.md) — 직접 입력은 공백 포함 원문 유지·중복 태그 강조/재정렬 없음·새 구매처는 다음 아이템에서 최근순. 구매처 칩 토글로 시트 높이가 바뀌면 scrollTop/gap을 잡아 `useLayoutEffect`에서 되돌림
 - [chiprow-sheet-scroll](chiprow-sheet-scroll.md) — `.lb-chiprow`의 pan-x가 상세 시트 세로 스크롤을 가로챘다. pan-x pan-y + 시트 fixed
-- [live-fetch-wake](live-fetch-wake.md) — 전용 서버 가동 확인과 초기 조회 복구·착장 요청 제한 안내·HTTP 502 재시도
+- [live-fetch-wake](live-fetch-wake.md) — 전용 서버 가동 확인과 초기 조회 복구·착장 요청 제한 안내·HTTP 502 재시도·절전 기록 대조
 
 - [storage-cost-comparison](storage-cost-comparison.md) — Supabase Storage vs S3 서울 저장·전송 단가, Pro 기본료와 이전 판단
 

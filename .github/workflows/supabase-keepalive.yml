@@ -21,7 +21,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --retry 12 --retry-max-time 180 \
+          headers="$RUNNER_TEMP/probe-headers"
+          # Keep only proxy request IDs and status codes from each attempt.
+          trap 'grep -Ei "^(HTTP/|rndr-id:|cf-ray:|x-render-origin-server:|date:)" "$headers" || true' EXIT
+          status=$(curl --write-out "%{http_code}" --dump-header "$headers" --fail --silent --show-error --retry 12 --retry-max-time 180 \
             --retry-delay 15 --connect-timeout 15 --max-time 60 \
-            --output "$RUNNER_TEMP/health.json" "$API_URL/health?db=true"
+            --output "$RUNNER_TEMP/health.json" "$API_URL/health?db=true")
+          test "$status" = 200
           python3 -c 'import json,sys; data=json.load(sys.stdin); assert data.get("ok") is True and data.get("database") is True, "Database check failed"; print("API and Supabase database are reachable")' < "$RUNNER_TEMP/health.json"

@@ -40,3 +40,7 @@ CORS preflight(OPTIONS)가 나갔다. Render가 잠든 뒤 그 OPTIONS가 실패
 ## 2026-12-21 상태 점검 재시도
 
 Actions 실행 50690036499와 50688838554에서 HTTP 502가 반복됐다. 서버 측 원인은 미확인이다. `.github/workflows/service-monitor.yml:28`과 `.github/workflows/supabase-keepalive.yml:24`는 15초 간격으로 최대 180초 동안 재시도를 시작한다. 마지막 요청은 별도 제한 시간까지 진행될 수 있다. DB 응답은 curl 성공 후에만 읽는다. 각 점검 파일을 main에 반영하면 해당 점검이 실행된다.
+
+## 2026-12-21 Render 로그 대조 (한국 시간)
+
+RealCloset 전용 Render 서비스에서 00:51:37 종료 후 다음 기동 완료는 10:00:50이다. Actions 50669361317, 50688838554, 50690036499 실행 중 기동 기록은 없다. 예약 점검은 절전 방지 수단으로 보장되지 않는다. 요청 로그는 비활성 상태여서 502를 발행한 프록시는 미확인이다. 두 점검의 curl 응답에서 시각, HTTP 상태, Cloudflare와 Render 요청 ID, 원본 서버 이름만 출력한다.
